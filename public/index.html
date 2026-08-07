@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>STARFALL COVENANT</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&family=Orbitron:wght@600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- ================= LEFT HUD: chart + ability ================= -->
+  <aside class="hud" id="hud-left">
+    <section class="hudblock">
+      <h4>SECTOR CHART</h4>
+      <canvas id="mapCanvas" width="190" height="340"></canvas>
+    </section>
+    <section class="hudblock">
+      <h4 id="abName">ABILITY</h4>
+      <div class="charges" id="abCharges"></div>
+      <p class="abdesc" id="abDesc"></p>
+    </section>
+    <section class="hudblock crew">
+      <h4>CREW</h4>
+      <div class="crewrows" id="crewBoard"></div>
+    </section>
+    <section class="hudblock radar">
+      <h4>PROXIMITY SCAN</h4>
+      <canvas id="radarCanvas" width="190" height="160"></canvas>
+    </section>
+    <section class="hudblock stick">
+      <h4>FLIGHT STICK</h4>
+      <canvas id="stickCanvas" width="190" height="104"></canvas>
+    </section>
+  </aside>
+
+  <canvas id="game"></canvas>
+
+  <!-- ================= RIGHT HUD: hull, stats, refits ================= -->
+  <aside class="hud" id="hud-right">
+    <section class="hudblock hull">
+      <h4 id="hullName">SCOUT</h4>
+      <canvas id="shipCanvas" width="210" height="210"></canvas>
+      <div class="hullpips" id="hullPips"></div>
+      <div class="hullshield" id="hullShield"></div>
+      <div class="hullbay" id="hullBay"></div>
+      <div class="hullmox" id="hullMox"></div>
+      <div class="hullrail" id="hullRail"></div>
+      <div class="hullchoir" id="hullChoir"></div>
+    </section>
+
+    <section class="hudblock readout">
+      <div class="stat"><span>SECTOR</span><b id="hudSector">1</b></div>
+      <div class="stat"><span>CREW LIVES</span><b id="hudLives" class="lives"></b></div>
+      <div class="stat"><span>CORES</span><b id="hudCores" class="amber">0</b></div>
+      <div class="stat"><span>MEDALS</span><b id="hudMedals" class="gold">0</b></div>
+      <div class="stat"><span>KILLS</span><b id="hudKills">0</b></div>
+      <div class="stat"><span>SCORE</span><b id="hudScore">0</b></div>
+    </section>
+
+    <section class="hudblock contractslot" id="hudContract">
+      <h4>CONTRACT</h4>
+      <div class="empty">NONE SIGNED</div>
+    </section>
+
+    <section class="hudblock refits">
+      <h4>REFITS <span id="refitCount">0</span></h4>
+      <div class="refitlist" id="hudRefits"></div>
+    </section>
+  </aside>
+
+  <!-- ================= TITLE / HANGAR ================= -->
+  <section class="screen active" id="screen-title">
+    <div class="panel wide">
+      <h1 class="logo">
+        <span class="word w1" data-text="STARFALL">STARFALL</span>
+        <span class="word w2" data-text="COVENANT">COVENANT</span>
+        <i class="logo-rule"></i>
+      </h1>
+
+      <div class="row">
+        <label class="field">
+          <span>CALLSIGN</span>
+          <input id="nameInput" maxlength="16" autocomplete="off" placeholder="PILOT">
+        </label>
+        <div class="corebadge"><b id="coreCount">0</b><small>MEDALS</small></div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="play">PLAY</button>
+        <button class="tab" data-tab="hangar">HANGAR</button>
+        <button class="tab" data-tab="medals">AWARDS</button>
+        <button class="tab" data-tab="help">BRIEFING</button>
+        <button class="tab" data-tab="settings">SETTINGS</button>
+      </div>
+
+      <div class="tabpage active" id="tab-play">
+        <div class="row gap">
+          <button class="btn primary big" id="btnCreate">CREATE CREW</button>
+          <div class="joinbox">
+            <input id="codeInput" maxlength="4" placeholder="CODE" autocomplete="off">
+            <button class="btn big" id="btnJoin">JOIN</button>
+          </div>
+        </div>
+        <p class="hint" id="titleHint">Create a crew and share the 4-letter code — or drop into a friend's.</p>
+      </div>
+
+      <div class="tabpage" id="tab-hangar">
+        <h3>SHIPS</h3>
+        <div class="grid" id="shipGrid"></div>
+        <h3>LOADOUT <span class="slotcount" id="loadoutCount">0/2</span></h3>
+        <p class="hint" id="loadoutHint"></p>
+        <div class="grid" id="metaGrid"></div>
+      </div>
+
+      <div class="tabpage" id="tab-medals">
+        <h3>AWARDS <span class="slotcount" id="achCount">0/0</span></h3>
+        <div class="achgrid" id="achGrid"></div>
+      </div>
+
+      <div class="tabpage" id="tab-settings">
+        <h3>GRAPHICS</h3>
+        <p class="hint">The game watches its own frame rate and picks a level for you.
+        Pin one if you would rather choose.</p>
+        <div class="qualpick" id="qualPick"></div>
+
+        <h3>AUDIO</h3>
+        <div class="setrow">
+          <label class="setslider">
+            <span>MUSIC</span>
+            <input type="range" id="setMusic" min="0" max="100" value="45">
+            <b id="setMusicVal">45</b>
+          </label>
+          <label class="setslider">
+            <span>SFX</span>
+            <input type="range" id="setSfx" min="0" max="100" value="60">
+            <b id="setSfxVal">60</b>
+          </label>
+          <button class="btn tiny" id="setMute">MUTE</button>
+        </div>
+        <p class="hint" id="setAudioHint">…</p>
+
+        <h3>INTERFACE</h3>
+        <div class="setopts">
+          <label class="check">
+            <input type="checkbox" id="optBar">
+            <span>Show the audio bar in flight</span>
+            <small>Otherwise it stays hidden until you press <b>M</b>.</small>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="optFps">
+            <span>Show the performance readout</span>
+            <small>Frame rate, quality level and network jitter. Toggles with <b>F</b>.</small>
+          </label>
+        </div>
+      </div>
+
+      <div class="tabpage" id="tab-help">
+        <div class="lore">
+          <h3>THE COVENANT</h3>
+          <p>Twenty-six sectors lie between the Rim and the throne at Starfall. Nobody has ever
+          flown them alone. The <b>Covenant</b> is the oldest agreement out here and the shortest:
+          <i>one pool of lives, one pool of scrap, and nobody undocks until the crew is ready.</i></p>
+          <p>The Emperor keeps the corridor shut with four hands. The <b>Warden</b> hides behind
+          bodies it did not ask permission to spend. The <b>Preator</b> will not so much as look
+          at you until its guard is dead. The <b>Viziers</b> — there were never only two, whatever
+          the survivors claim — fight with mirrors and lies. And at the end, the <b>Emperor</b>
+          wears all three like borrowed coats, then stands back up wearing them at once.</p>
+          <p>You will not win the first run. You will not win the fifth. But the bar at every
+          Starbase remembers a face, medals outlive a crew, and the corridor does not get longer.
+          Fly it again.</p>
+        </div>
+
+        <div class="helpcols">
+          <div>
+            <h3>CONTROLS</h3>
+            <ul class="keys">
+              <li><b>WASD</b> / <b>Arrows</b> — fly</li>
+              <li><b>Space</b> — fire (hold) · <i>Vanguard: launch a fighter</i></li>
+              <li><b>Shift</b> — dash (i-frames) · <i>Scout: rift jump</i> · <i>Vanguard: forcefield</i></li>
+              <li><b>Q</b> — ship ability (needs a charge) · <i>Bulwark: hold to raise the barrier</i></li>
+              <li><b>1</b> – <b>4</b> — pick upgrade</li>
+              <li><b>M</b> — show / hide the audio bar</li>
+              <li><b>F</b> — performance readout</li>
+            </ul>
+          </div>
+          <div>
+            <h3>THE RUN</h3>
+            <ul class="keys">
+              <li>Clear a sector, then every pilot drafts <b>1 of 3</b> upgrades.</li>
+              <li>Bosses hold sectors <b>5, 10</b> (Warden), <b>15, 20</b> (Preator), <b>25</b> (Vizier) and <b>26</b> (Emperor).</li>
+              <li>After every boss the crew docks at a <b>Starbase</b> — spend cores on stock, repairs, lives and <b>wingmen</b>.</li>
+              <li>A <b>wingman</b> flies your wing and fires with you, and soaks exactly one hit before it's gone.</li>
+              <li>Take one <b>crew contract</b> per visit for a rare requisition or a scrap payout.</li>
+              <li>Deaths spend from a <b>shared life pool</b>. At zero you're grounded until the next sector.</li>
+              <li>If the whole crew is grounded at once, the run ends.</li>
+              <li>Cores are scrap and reset each run. <b>Medals</b> — one per boss — are what you keep.</li>
+              <li>Medals unlock permanent upgrades, but you can only <b>equip 2</b> per run — pick your two.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="wipe">
+          <button class="btn tiny danger" id="btnWipe">RESET PROGRESS</button>
+          <small id="wipeHint">Clears every medal, unlock and ship for this callsign — start fresh.</small>
+        </div>
+      </div>
+      <p class="conn" id="connStatus">connecting…</p>
+    </div>
+  </section>
+
+  <!-- ================= LOBBY ================= -->
+  <section class="screen" id="screen-lobby">
+    <div class="panel">
+      <h2>CREW ASSEMBLY</h2>
+      <div class="codebig">CODE <b id="roomCode">----</b><button class="btn tiny" id="btnCopy">COPY</button></div>
+      <div class="crew" id="crewList"></div>
+      <h3>DIFFICULTY</h3>
+      <div class="diffpick" id="diffPick"></div>
+      <h3>YOUR SHIP</h3>
+      <div class="grid small" id="lobbyShips"></div>
+      <h3>LOADOUT <span class="slotcount" id="lobbySlots">0/2</span></h3>
+      <div class="loadrow" id="lobbyLoadout"></div>
+      <div class="row gap end">
+        <button class="btn" id="btnLeave">LEAVE</button>
+        <button class="btn primary big" id="btnStart">LAUNCH</button>
+      </div>
+      <p class="hint" id="lobbyHint"></p>
+    </div>
+  </section>
+
+  <!-- ================= DRAFT ================= -->
+  <section class="screen" id="screen-draft">
+    <div class="draftwrap">
+      <h2>SELECT AN UPGRADE <small id="draftTimer"></small></h2>
+      <div class="cards" id="draftCards"></div>
+      <div class="crewpicks" id="crewPicks"></div>
+    </div>
+  </section>
+
+  <!-- ================= STARBASE ================= -->
+  <section class="screen" id="screen-starbase">
+    <div class="sbwrap">
+      <div class="sbhead">
+        <div>
+          <h2>STARBASE <span class="sbsub">BAR &amp; GRILL</span></h2>
+          <p class="hint" id="sbHint">Shore leave. Spend your scrap — the shelves restock differently every time.</p>
+        </div>
+        <div class="sbwallet">
+          <div><b id="sbCores">0</b><small>CORES</small></div>
+          <div><b id="sbMedals" class="gold">0</b><small>MEDALS</small></div>
+            <div><b id="sbLives" class="green">0</b><small>CREW LIVES</small></div>
+          <div><b id="sbWings" class="cyan">0</b><small>WINGMEN</small></div>
+          <div><b id="sbCharges" class="gold">0</b><small>CHARGES</small></div>
+        </div>
+      </div>
+
+      <div class="payout" id="sbPayout"></div>
+
+      <h3>SHELVES <button class="btn tiny reroll" id="btnReroll" data-buy="svc:reroll"></button></h3>
+      <div class="cards sbstock" id="sbStock"></div>
+
+      <h3>SERVICES</h3>
+      <div class="grid" id="sbServices"></div>
+
+      <h3 id="sbContractHead">CONTRACT BOARD</h3>
+      <div class="grid" id="sbContracts"></div>
+
+      <div class="sbfoot">
+        <div class="crewpicks" id="sbCrew"></div>
+        <div class="row gap end">
+          <span class="sbtimer" id="sbTimer"></span>
+          <button class="btn primary big" id="btnUndock">UNDOCK</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= RUN END ================= -->
+  <section class="screen" id="screen-end">
+    <div class="panel">
+      <h1 id="endTitle">ALL HANDS LOST</h1>
+      <div class="endstats" id="endStats"></div>
+      <div class="row gap end">
+        <button class="btn" id="btnEndLobby">BACK TO CREW</button>
+        <button class="btn primary big" id="btnAgain">RUN IT BACK</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="nowplaying"><span class="np-label">NOW PLAYING</span><b id="npTitle"></b></div>
+
+  <!-- ================= AUDIO BAR (always visible) ================= -->
+  <div id="audiobar">
+    <button class="btn tiny" id="btnMute" title="Mute / unmute (M)">MUTE</button>
+    <button class="btn tiny" id="btnQuality" title="Graphics quality">AUTO</button>
+    <label><span>MUSIC</span><input type="range" id="musicVol" min="0" max="100" value="45"></label>
+    <label><span>SFX</span><input type="range" id="sfxVol" min="0" max="100" value="60"></label>
+    <small id="audioHint">…</small>
+  </div>
+
+  <div id="netstat"></div>
+  <div id="toast"></div>
+</div>
+<script type="module" src="client.js"></script>
+</body>
+</html>
