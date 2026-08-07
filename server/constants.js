@@ -1,0 +1,124 @@
+// Shared world constants. Kept in one place so the client can mirror them.
+export const WORLD_W = 1280;
+export const WORLD_H = 800;
+
+// Players are confined to the lower band of the field (Galaga-style).
+// Pilots have the whole arena. This used to pen them into the bottom 42% of
+// it, the way the arcade cabinets did, but the ships have grown mechanics that
+// want the room: a Lancer wants the far end of the field, a Scout jumps most
+// of a screen, and a Bulwark holding a lane for the crew wants to choose which
+// lane. It is the same 34px margin the bottom edge has, so the field is
+// symmetric rather than one-sided.
+export const PLAYER_BAND_TOP = 34;
+
+export const TICK_HZ = 60;
+export const TICK_MS = 1000 / TICK_HZ;
+// Broadcast at 20Hz. Everything positional on the client is interpolated on a
+// 100ms buffer and bullets are dead-reckoned from their velocity, so 50ms
+// between snapshots is still comfortably inside the window — and it is a third
+// less traffic than 30Hz, which is what a wifi link actually chokes on.
+export const SNAPSHOT_EVERY = 3;
+
+export const MAX_PLAYERS = 4;
+
+export const PLAYER_COLORS = ['#3df5ff', '#ff4dd8', '#8cff4d', '#ffb020'];
+export const PLAYER_NAMES_FALLBACK = ['Cyan', 'Magenta', 'Lime', 'Amber'];
+
+export const FINAL_SECTOR = 26;
+
+// Difficulty. Deliberately narrow: hard mode does not inflate health bars or
+// damage, it changes *what you fight*. The rank and file promote into heavier
+// ships earlier and far more often, and a boss's escort is drawn from the top
+// of the roster instead of the bottom.
+export const DIFFICULTY = {
+  normal: {
+    id: 'normal', name: 'NORMAL',
+    desc: 'The intended run. Heavy ships filter in from sector 11.',
+    promoteFrom: 11,     // first sector where grunts start promoting
+    promoteBoost: 0,     // added to the promotion chance
+    eliteGuard: false,   // bosses summon minions, not elites
+  },
+  hard: {
+    id: 'hard', name: 'HARD',
+    desc: 'Heavy ships from sector 4 and twice as often, and bosses field elites.',
+    promoteFrom: 4,
+    promoteBoost: 0.3,
+    eliteGuard: true,
+  },
+};
+export const DIFFICULTIES = Object.values(DIFFICULTY);
+export function difficultyOf(id) { return DIFFICULTY[id] || DIFFICULTY.normal; }
+
+export const PHASE = {
+  LOBBY: 'lobby',
+  LEVEL_INTRO: 'intro',
+  COMBAT: 'combat',
+  LEVEL_CLEAR: 'clear',
+  DRAFT: 'draft',
+  STARBASE: 'starbase',
+  GAME_OVER: 'gameover',
+  VICTORY: 'victory',
+};
+
+export const ENEMY_KIND = {
+  GRUNT: 0,
+  WEAVER: 1,
+  TANK: 2,
+  SHOOTER: 3,
+  ELITE: 4,
+  BOSS: 5,
+  MINION: 6,
+  WARDER: 7,      // support — projects a damage-soaking field over nearby allies
+  CANTOR: 8,      // support — buffs the fire rate and aggression of nearby allies
+  BASTION: 9,     // heavy long-range artillery, late sectors only
+  PRAETORIAN: 10, // the Preator's elite guard
+};
+
+// Enemy projectile flavours (drives size, colour and behaviour on the client).
+export const BULLET_KIND = {
+  NORMAL: 0,
+  HEAVY: 1,   // slow, fat artillery shell
+  MINE: 2,    // hangs in space, then detonates into a radial burst
+  HEX: 3,     // the Vizier's sabotage bolt — applies a status effect
+};
+
+// Status effects the Vizier (and the Emperor) inflict on pilots.
+export const STATUS = {
+  JAM: 'jam',        // weapons offline
+  SCRAMBLE: 'scr',   // steering inverted
+  DRAG: 'drag',      // engines throttled
+};
+
+export const BOSS = {
+  WARDEN: 'warden',
+  PREATOR: 'preator',
+  VIZIER: 'vizier',
+  EMPEROR: 'emperor',
+};
+
+/**
+ * A sector can turn out to be a running battle instead of a formation fight:
+ * raiders pour in from the corners, strafe, make a ramming pass and leave.
+ * It's rolled per sector rather than scheduled, so an ambush is a surprise.
+ */
+export const AMBUSH_CHANCE = 0.13;
+
+export function canAmbush(n) {
+  return n >= 3 && bossForSector(n) === null;
+}
+
+// Which boss owns which sector.
+export function bossForSector(n) {
+  if (n === 26) return BOSS.EMPEROR;
+  if (n === 25) return BOSS.VIZIER;
+  if (n === 15 || n === 20) return BOSS.PREATOR;
+  if (n % 5 === 0) return BOSS.WARDEN;
+  return null;
+}
+
+export const BOSS_NAMES = {
+  [BOSS.WARDEN]: 'THE WARDEN',
+  [BOSS.PREATOR]: 'THE PREATOR',
+  [BOSS.VIZIER]: 'THE VIZIER',
+  [BOSS.EMPEROR]: 'THE EMPEROR',
+};
