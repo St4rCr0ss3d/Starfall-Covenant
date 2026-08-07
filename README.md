@@ -1,0 +1,1076 @@
+# ★ STARFALL COVENANT
+
+An online multiplayer, level-based **roguelite co-op arcade shooter** in the spirit of Galaga.
+Up to 4 pilots share a crew, fly 26 sectors, draft upgrades between every wave, drink between
+bosses, and share one pool of lives. No build step, no npm packages — just Node and a browser.
+
+---
+
+## Run it
+
+Double-click **`START-GAME.bat`** (Windows) or run **`./start-game.sh`** (Linux / macOS —
+`chmod +x start-game.sh` the first time). Either way it checks for Node, opens a browser and
+starts the server. From a terminal, the long way round:
+
+```
+node server/index.js
+```
+
+Set `PORT` to move it: `PORT=8080 ./start-game.sh`.
+
+On **Zorin / Ubuntu**, the Node in apt is often older than 18 — the launcher will tell you and
+print the NodeSource one-liner. If you have ufw enabled, `sudo ufw allow 3000/tcp` before anyone
+else on the wifi can reach you.
+
+Then open **http://localhost:3000**.
+
+The console prints a `http://192.168.x.x:3000` address — anyone on the same wifi can use that.
+To play with people elsewhere, run `npx localtunnel --port 3000` and share the URL it prints.
+
+Requires Node 18+. There are no dependencies to install: the WebSocket layer is vendored
+in `server/ws.js`.
+
+---
+
+## How to play
+
+| Key | Action |
+| --- | --- |
+| `WASD` / arrows | fly |
+| `Space` (hold) | fire |
+| `Shift` | dash — brief invulnerability, and a weapon if you draft Ram Prow |
+| `Q` | your ship's ability (spends a charge) |
+| `1` – `4` | pick an upgrade during a draft |
+| `M` | mute / unmute |
+
+One player clicks **CREATE CREW** and shares the 4-letter code. Everyone else types it into
+**JOIN**. The host launches.
+
+### The run loop
+
+1. **Clear a sector.** Enemies swoop in on arcs, lock into a swaying formation, then peel off
+   to dive at whoever is closest — unless the sector turns out to be an **ambush**, see below.
+2. **Draft.** Every pilot independently picks 1 of 3 upgrades. Green-bordered cards are
+   *crew* upgrades — they benefit everybody.
+3. **Fight a boss** every fifth sector, then **dock at a Starbase** to spend your scrap.
+4. **Repeat**, harder, until the Emperor falls on sector 26.
+
+### The bosses
+
+| Sector | Boss | What makes it different |
+| --- | --- | --- |
+| 5, 10 | **The Warden** | Three phases of radial bursts, aimed shotguns, spiral sweeps and minion summons. At sector 10 it also **raises a ring of bodyguards** around itself — they physically block your fire and blunt what gets through. Breaking the ring buys the crew a long open window (about 20 seconds, shortening as it takes damage) before it can raise another. |
+| 15, 20 | **The Preator** | Arrives flanked by **Praetorians** — heavy elite guards. The Preator itself is *completely immune* until every guard is dead. A proper bullet-hell fight: multi-rank walls that stack a maze of gaps, **pincer** fire converging from both flanks, and **fragmenting shells** that throw a ring of bullets across the arena on impact. Once the guard falls it enrages, speeds up, and starts ramming. Sector 20 brings four guards instead of two. |
+| 25 | **The Viziers** | **Two of them, at once.** Neither fights straight: they split into **decoys** identical to the real thing, **cloak** and reappear elsewhere, seed **proximity mines**, and cast **sabotage rings** — a circle of bolts pinned around a pilot that sweeps like a saw for a beat and then looses inward at wherever that pilot has got to. They deal no damage but knock a system offline: jammed weapons, scrambled steering or fouled engines. Thrown straight they were the easiest thing in the fight to sidestep, and a Vizier that rolled them three times running was giving you ten seconds off. Now you cannot dodge by standing still, you cannot dodge by running straight, and anyone else caught inside the ring has to leave *through* it. They pool one health bar, and the encounter still pays a single medal. |
+| 26 | **The Emperor** | Starts with the Warden's kit and gains another boss's arsenal at every phase break. Empty its health bar and it does not die — it **ascends**, refilling into a second, harder stage that runs every kit at once, hits roughly twice as hard, and folds **raider ambush packs** into the throne room while you fight. Throughout, it fires **Starfall** on a clock of its own: a long, unmistakable tell, then three or more walls of fire from the throne, each a full ring with a single gap that moves between waves. It runs *beside* the kit rotation rather than inside it — the throne inherits three arsenals, so it can honestly roll three harmless sabotage volleys in a row, and a final boss should never get a quiet minute by accident. |
+
+### Ambushes
+
+Roughly **one sector in eight** turns out to be an ambush instead of a formation fight — it's
+rolled, not scheduled, so you never know until the banner reads **AMBUSH INCOMING!** over a red
+alarm klaxon and a flashing screen border.
+
+Raiders pour in from the four corners in packs of four to seven, strafe across the field firing,
+pick a pilot and make a **ramming pass**, then break for the nearest edge and are gone. Every
+wave is a **single hull type** flying a shared waypoint, so it arrives as a recognisable
+formation rather than a mixed rabble. A fresh wave comes in every two seconds or so, meaning
+three or four packs are usually on screen at once — expect around twenty raiders in the air at
+the peak, and a sector that's over in half a minute.
+
+Anything that gets away is *gone* — no score, no salvage — so the whole sector is a race to put
+them down before they clear the frame. Each arrival is telegraphed by a chevron flashing on the
+edge they're coming through, and the HUD shows how many are still inbound so you know how much
+longer you have to hold. The sector only ends when the last wave has come *and* gone.
+
+They're the same enemies you know, so everything still works on them: they can be frozen,
+burned, stunned, blocked by an Arc Barrier or cut down by a Lance Volley mid-flight.
+
+### The enemies
+
+The first few sectors are deliberately plain — grunts and weavers only. Tanks arrive around
+sector 5, support ships from 6, artillery and elites from 10–11, so the wave composition tells
+you roughly how deep you are.
+
+Past the Warden the rank and file **thin out**: grunts and weavers get promoted into heavier
+ships at an increasing rate, and the promotion table itself climbs with depth. Around 86% of a
+sector-8 wave is cannon fodder; by sector 13 that's 61%, by 18 it's 45%, and in the run-up to
+the Viziers only about a quarter of what you face is small.
+
+Beyond the grunts, weavers, shooters, tanks and elites:
+
+- **Warders** sit at the back and project a field over everything nearby — enemies inside it
+  take less than half damage. Kill the Warder first; it's the reason the wave won't die.
+- **Cantors** buff their neighbours instead, making them fire dramatically faster and dive more
+  often. A Cantor turns a lazy formation into a meat grinder.
+- **Tanks** occasionally fly with a **captured escort** in tow, tethered alongside and labelled.
+  Kill the Tank and the prisoner joins your wing for free — or a crewmate's, if your own wing is
+  already full. About one Tank in sixteen is carrying one, so it's worth checking before you
+  pick a target.
+- **Bastions** appear from sector 11 and lob **artillery shells** at the ground you are standing
+  on *right now*. The shell paints a marked circle where it will land, tightens the reticle as
+  it falls, and then detonates in a blast radius for two hull — catching wingmen and anyone
+  else standing in it. It never tracks you, so the counter is simply to walk out of the circle.
+  The Preator and the Emperor use the same shells.
+
+### The cockpit
+
+While you're flying, the letterboxed space either side of the play field becomes your cockpit.
+Nothing is drawn over the action any more.
+
+**Left — where you are and what you can do.** A vertical **sector chart** runs from START at the
+bottom to THRONE at the top, with every boss marked by name and your current position ringed;
+the track behind you lights up as you go. Captions that would collide get pushed apart and tied
+back to their marker with a leader line, so the Vizier and the Emperor stay legible even though
+they sit one sector apart. Below it sits your ship's ability and its remaining
+**charges** as filled diamonds, then a **crew board** ranking every pilot by kills — your own
+row highlighted, downed crewmates struck through.
+
+Under those, a **proximity scope** sweeps 360° around your ship. Contacts light as the sweep
+crosses them and fade behind it, so the picture reads like a real radar rather than a static
+dot map: bosses are large magenta rings, support ships cyan, anything currently diving at the
+crew amber, everything else red. Threats beyond scope range tick the rim so you know they are
+out there, and the corner reads the live contact count — or **SCOPE CLEAR** when the sector is
+empty.
+
+At the bottom, a **flight stick** mirrors your own hands: it tilts as you steer, the trigger
+lamp lights when you fire, and the **boost gauge** beside it fills as your dash recharges,
+counting down the remaining seconds and then pulsing green the moment it is ready. Both read
+your keys and your ship state directly rather than the network, so they move the instant you
+do.
+
+**Right — your ship and your run.** A large **hull portrait** of the ship you're actually flying.
+It takes visible battle damage as you lose hull — fixed blotches scorch amber and then flicker
+red, clipped to the hull outline so the scarring never spills off the ship — and the whole hull
+changes colour with your condition: your own livery when healthy, **amber and DAMAGED** when
+you're low, **red and CRITICAL** on your last hull point, and a dead, static-broken
+**SIGNAL LOST** when you go down. Under it, hull pips and shield rings, then crew lives (drawn
+as little ships — every five collapsing into a golden winged marker), cores, medals, kills and
+score, the **contract slot**, and every **refit**
+you've drafted this run — stacked with counts and coloured by rarity.
+
+The panels are sized to swallow exactly the letterboxing the play field would otherwise leave,
+so the action sits flush against both HUDs. They only appear when the window is wide enough to
+spare the room; on narrower screens the old on-canvas readout comes back automatically. They also **stand down at the Starbase and in
+the menus**, so the moment you're out of the cockpit the art behind is unobstructed.
+
+### Dying
+
+Deaths spend from a **shared crew life pool**. Run out and further deaths leave you *grounded*
+for the rest of the sector — you rejoin at 1 hull when the crew clears it. If the entire crew
+is grounded at the same moment, the run ends.
+
+### The Starbase
+
+After every boss the crew docks. Each pilot gets their **own randomly stocked shelf** of
+upgrades to buy, and everyone draws from the **same pool of cores**, so there's a real
+conversation to have about who gets what. You can also repair hull, buy the crew an extra life
+(the price climbs each time), hire a **wingman**, buy an **ability charge**, or pay to restock
+your shelf. Undock when everyone's ready.
+
+Repairs, wingmen and ability charges are **flat-priced** — stocking up never makes the next one
+worse. Only crew lives and rerolls escalate, since those are the two a crew would otherwise buy
+without limit.
+
+**Starcoin** is the bar's other vice. A position costs whatever a contraband upgrade costs at
+that depth — a real decision against the shelf — and settles the instant the crew docks at the
+*next* Starbase, paying **that** Starbase's price multiplied by a roll between **×0.5 and ×2.0**.
+Because the price climbs with depth, simply surviving to the next shore leave is worth something
+before the dice are thrown; the roll can still halve you. One position at a time, and the button
+is closed off at the final Starbase, since there is nowhere left to cash out. A banner announces
+the result on arrival — green if it paid, red if it did not — and nothing at all if the crew
+never invested.
+
+Tucked at the bottom of the bar is **Tip the Server** — 35 cores for **+2% luck** for the rest of
+the run, which nudges every future draft and shelf toward the rarer end. It is the only luck you
+can simply buy. Each round costs **75% more than the last**, but the tab is settled between
+visits: every Starbase opens at the base price again. So a couple of rounds a night is cheap and
+drinking the bar dry is not. The luck is personal — it buys odds for the pilot who paid, not the
+whole crew.
+
+There is **no clock until somebody undocks**. Shore leave lasts as long as the crew wants it to,
+so you can compare shelves and argue about the wallet without being shoved into the next sector.
+The moment one pilot hits UNDOCK a 45-second countdown starts for everyone; if they change their
+mind and stand down, the clock goes away again.
+
+Drop an image into **`misc media/`** with `Starbase` in its filename and it becomes the bar's
+backdrop, dimmed and scanlined behind the shop.
+
+Shelf prices scale only gently with depth — a common runs about 120 cores at sector 1 and 350 by
+sector 20 — because reaching a Starbase is supposed to feel like a reward.
+
+**Wingmen** are the Galaga trick: an escort ship that flies off your wingtip, mirrors your
+movement, and fires whenever you fire (at 60% of your damage). It also has exactly one job
+beyond that — it **soaks a single hit** meant for you, bullet or body, and is gone. Two per
+pilot, they carry across sectors, and they go down with you if you die. Escorts are their own
+entity type rather than a player special case, which is the groundwork the Vanguard carrier's
+fighters will build on.
+
+Crucially, **they dodge with you**. A dash snaps the formation rigid so escorts cross the field
+alongside your ship instead of drifting through the shot you just avoided, and it phases them
+for 0.55s — more than twice your own dash window, and long enough to cover the coast out of it.
+They also arrive phased when hired and get a grace window at the start of every sector, so a
+wingman bought at the Starbase isn't shot off your wing in the opening seconds of the next one.
+
+**Contracts** are a single crew-wide job taken from the board each visit — free to sign, but
+you only get one, and everyone's actions count toward it. Some are judged on the very next
+sector (clear it without losing a life; without taking a scratch; without losing a wingman;
+inside 75 seconds), others run **until the next boss falls** (140 kills, 900 cores banked,
+12 support/artillery kills, at most one life lost). They pay out either a **rare requisition**
+— the next draft or Starbase shelf stocks rares only — or a straight scrap payout. Blow the
+condition and the contract fails the instant you blow it; the HUD tells you the moment it's
+gone.
+
+### Two currencies
+
+- **Cores** are scrap. You pull them out of wrecks, you spend them at the Starbase, and they
+  are **gone when the run ends**.
+- **Medals** are what you keep — exactly **one per boss felled**, banked to your callsign.
+  Spend them in the **Hangar** on permanent unlocks and on the extra ships.
+
+### The ships
+
+Every hull has its own silhouette, its own feel, and **one signature ability**. You launch with
+one charge loaded and buy more at the Starbase, up to three at a time. Hired wingmen fly a
+distinct escort hull of their own.
+
+| Ship | Character | Ability |
+| --- | --- | --- |
+| **Scout** | A needle. Fastest and frailest, and it phases out for a **full second** whenever it is clipped — Ghost Protocol as standard, which is what makes three hull points survivable. Pays for it with a little raw damage. Does not dash — it **rift jumps**, and every jump leaves a door the whole crew can follow it through. | **Stasis Wash** — freezes every hostile on screen for 5 seconds (bosses stall for 2.5) |
+| **Bulwark** | The crew's wall. A slab with heavy shoulders and heavy slugs, and a barrier it holds up for as long as the panels last. | **Arc Barrier** — *held*, not spent. Three panels with their own hull, covering anyone behind them |
+| **Lancer** | A rail gun that wants range and punishes waste. Shots hit harder the further they fly, it cannot manoeuvre while it shoots, and every round that lands stacks the next one. | **Lance Volley** — *every* pilot fires a column-clearing beam |
+| **Weaver** | One seeking round, a paper hull, and a thread between everything it touches. Its own gun is the weakest in the fleet; the **web** is what makes it worth flying. | **Snare Field** — 7 seconds of drag on every enemy round that crosses it. Friendly fire passes clean |
+| **The Lads** | Not a ship. Six lads flying a V who insist this counts, and somehow the paperwork went through — every hull point is one of them. Fastest hull in the fleet, shortest dodge cooldown, weakest guns. | **Close Ranks** — the whole crew snaps back to full strength, untouchable for 1.5s |
+| **Vanguard** | A carrier — the largest hull in the fleet, and the slowest. Never fires a shot itself. | **Full Sortie** — scrambles the whole bay at once, and puts a fresh escort on every crewmate's wing |
+
+Two of those are crew-wide, which makes the choice of who flies what a squad decision rather
+than a personal one.
+
+#### The Reliquary — *secret*
+
+Not on the roster, not in the hangar, and not listed here in any way you can act on. It is handed
+out for **reaching the Throne and losing there** — a defeat that pays. Once you have it, the
+Vanguard's card turns over on a double-click and shows something purple underneath.
+
+**Two hull.** The thinnest ship in the fleet, with the worst gun in it — 4.2 dps, below every
+open-roster hull. Every point of her value is in things a damage model cannot express.
+
+**The Choir.** Cores she picks up are banked for the crew exactly as normal *and* fill a meter only
+she has. The meter's capacity climbs with the sector while her costs are expressed as *fractions*
+of it, so a full Choir always buys the same three golems — what changes is how long filling it
+takes. Core income per kill is flat while everything else in the game gets dearer, and a fixed
+capacity would have sat permanently full by sector fifteen.
+
+**Golems.** Hold still for a second and a half and she raises a three-hull mass of reanimated wreckage that
+stands in a wall ahead of her. Moving cancels it, which is the whole tension: the price of a wall
+is the one thing a two-hull ship cannot spare. Unlike an escort a golem soaks a burst rather than a
+single round, and she can hold three. They phase when she dashes or jumps, exactly as an escort
+does, and they fire slowly — 0.55 rounds a second at three-quarters of her damage. They take
+**Escort Doctrine**, because a golem is an escort by any reasonable reading of the word.
+
+**The dead.** With a Reliquary anywhere in the crew, a downed pilot leaves a **hull** drifting down
+the field and their respawn clock runs two seconds longer — those seconds are the window. Reach the
+wreck and they come back at 1 hull **and the crew life is refunded**.
+
+It does not matter whether she is alive when it happens: gating the wreck on her being up meant the
+one moment a rescue matters most, with her respawning too, was the one moment there was nothing to
+rescue. It does not matter whether a life was left to spend either — a pilot **grounded** for want
+of one still leaves a wreck, and hauling them back off the bench is the single best thing she does.
+The wreck remembers whether a life was actually spent on it, so nobody is refunded one they were
+never charged.
+
+The hull panel shows what the meter can pay for right now — **RAISE**, **BREAK**, **RESCUE**,
+cheapest first, so the row reads as a ladder and you can see how far up it you are.
+
+**Requiem.** She plants a shrine that drags every core on the field into the crew's bank from 300px
+away, and throws a kamikaze amalgam for every three cores it swallows — counted in cores, not in what they were worth, since one core off a decent enemy is worth more than the whole threshold on its own — which makes her the only hull in
+the game that profits from *somebody else's* kills. Placing it costs a charge and no
+Choir, so it is always worth doing, and it stands for a full minute — long enough to be a
+*place* rather than a burst.
+
+**Pressing the ability again breaks the shrine** and cashes it in for three amalgams at once, and
+*that* is where the Choir goes. A standing shrine is income; a shattered one is three bodies right
+now. Breaking it costs **no charge at all** — the charge bought the shrine when it went
+down, and cashing it in is a decision about the meter and nothing else. If the meter is too thin to
+pay, the press is refused outright: the shrine stays up and nothing is spent, because an ability
+that cannot do its job must not eat anything on its way past.
+
+The shrine is a salvage rig, so **Salvage Magnet widens it** exactly as it widens the pilot's own
+pickup radius. It would be strange for the machine she built to ignore her own kit.
+
+#### The Scout
+
+The Scout does not dodge, it **leaves**. Its dodge is a **rift jump**: an instant 368px hop along
+whatever heading it was already flying, skipping the space between rather than crossing it fast.
+Standing still jumps up the screen, so a jump is never wasted, and both ends are clamped inside
+the arena. It arrives with a brief 46-frame cover — enough that landing on top of a round is not
+fatal, far short of the 105 a hit gives it — because a teleport is already a better dodge than a
+dash and should not also be a longer one.
+
+The interesting half is what it leaves behind. **The mouth it jumped from stays open for five
+seconds**, and anyone who flies into it comes out where the Scout did. One way, entry to exit;
+standing on the far end does nothing. That turns the fleet's most selfish hull into the one that
+opens a lane for everybody else — a Scout can cut a door through a wall of fire and let the
+Bulwark walk it.
+
+Three details make it behave: the mouth **arms** for a third of a second first, or the Scout
+would be standing on its own entrance as it opened; each pilot has a **1.1s cooldown** on taking
+one, or anybody parked in the mouth would be shuttled back and forth every tick; and a Scout
+holds **one at a time**, so every jump is a decision about where the crew's lane should be rather
+than a network to weave. Escorts come through on their pilot's wing, keeping station. Nothing
+stays open across a dock.
+
+It waits **3.6 seconds** between jumps, up from 2.2, which is what all of that is bought with.
+
+#### The Bulwark
+
+The Bulwark used to be six hull points and a stat line, and its ability was the least-bought
+thing at the Starbase: eight seconds of blanket cover, off a charge, competing for cores against
+abilities that could revive the crew or clear a screen. You either had a charge or you had
+nothing, and there was always something better to spend on.
+
+The Arc Barrier is now **held, not spent**. It costs no charges at all — hold **Q** and it comes
+up, release and it stows. What limits it is its own condition.
+
+**Three panels, side by side**, covering about 155° across the front, each with its own hull equal
+to the Bulwark's **current** max — so Reinforced Frames thickens the shield as well as the ship.
+A round goes into whichever panel faces it, which makes the question *which way am I pointing*
+rather than *is it up*. Heavy fire from one flank chews through that side while the others stay
+fresh.
+
+**It stops bodies too.** A hull thrown at a raised panel costs it a point and leaves whatever threw
+it **stunned in front of the shield**. The Bulwark cannot kill a rammer, but it can stop one dead
+and let the crew do the rest — which is the clearest statement of what the hull is for. Checked
+before bodies reach pilots, so the wall is a wall. It pays for this with rate of fire: 3.05/s,
+down from 3.4.
+
+**It does not flinch.** There is no invulnerability window anywhere in it: six rounds arriving
+together take six off the panel they land on. A tank that flinches is not a tank.
+
+**A panel's reach follows its condition** — 116px fresh, down to 54px on its last legs, and its
+colour ramps from cold blue to red as it goes. This is not decoration: the picture *is* the
+hitbox, so a panel you can see pulling in and reddening is a panel that is covering less of you.
+At zero it **breaks**, stops holding entirely, and the gap is real — rounds come straight through
+where it used to be.
+
+**Holding it costs, even in silence.** The barrier drains **8% of each panel's maximum per second**
+while raised, and takes another **5% of whatever is left** every time it comes down. Without those
+it was a hard counter to entire boss patterns — you parked behind it and waited the attack out,
+because nothing but incoming fire could spend it. Twelve and a half seconds of unbroken holding
+empties the whole shield on its own, and one second up costs four seconds of mending.
+
+The two costs do different jobs, which is why they are tuned so far apart. The **drain** is the
+real limiter: it makes the barrier a thing you spend rather than a thing you park behind. The
+**stow cost** only exists to stop you strobing it a frame at a time to dodge individual rounds,
+and it is proportional rather than flat, so it converges on nothing without ever quite finishing a
+panel by itself — fourteen taps to halve one. Reading it up-front costs almost nothing; abusing it
+costs plenty.
+
+**Mending is slow and only happens stowed**: 10% of maximum every 5 seconds, and nothing at all
+while the shield is up. A broken panel stays down until it has mended back to **60%**, which from
+zero is half a minute of standing in the open. The rhythm of the hull is raise it, take the
+volley, drop it and expose yourself to get it back.
+
+Because it costs nothing to hold, the **Ability Charge** at the Starbase is greyed out for a
+Bulwark — there is nothing to load — and likewise for anyone carrying a **Gutted Reactor**, which
+also means a gutted Bulwark cannot raise its barrier at all. The card and the till both call the
+same function, so the greyed-out reason and the refused purchase can never disagree.
+
+And it covers **whoever is standing behind it**, not just its pilot. Anything the barrier eats is
+something nobody in the crew has to. A tank that only saves itself is not a tank.
+
+#### The Weaver
+
+The Weaver is the only hull that raises **everyone else's** output rather than its own. Its gun
+is deliberately poor — one barrel at 6.7 dps with nothing to work with, near the bottom of the
+roster — and it makes that back entirely through what it does to the field.
+
+**The Loom.** Every hit threads its target to the last thing the Weaver hit. Damage dealt to
+anything in a web bleeds **35% to each other strand** — and it does not matter who dealt it. The
+Weaver ties the field together and the Bulwark's slugs run down the threads. Webs hold four, last
+six seconds without being renewed, and snap if the ends drift more than 420px apart or either end
+dies.
+
+This makes it the only ship in the game that punishes focusing. Every other hull teaches you to
+pick a target and finish it; this one is paid to spread its fire around and then let the crew pull
+the whole web apart at once. Against a lone boss it has nothing to tie to and is simply the worst
+gun in the fleet — which is exactly the shape its blurb always claimed and never actually had.
+
+**The Snare Field** replaced Weave of Life. For seven seconds a field hangs on the Weaver and drags
+every enemy round that crosses it down to **28% speed** — permanently, so a snared round stays
+slow after it leaves. Friendly fire is untouched. It is the only answer in the game to a *pattern*
+rather than to an individual shot: a Bulwark stops rounds at a wall, a Scout leaves, but the Weaver
+makes a whole screen readable. Nothing else scales into sector 24 the same way, and it does
+precisely nothing for the Weaver's own damage.
+
+The old ability shielded and revived the crew, which was strong but was the third hull in a row
+whose answer to danger was more hit points. Losing the second barrel paid for both of these.
+
+#### The Lancer
+
+Almost none of the Lancer's damage is in its damage stat. Point blank, on a cold streak, it is
+**the weakest gun in the fleet** — 4.7 dps, below even the Lads. Flown properly it is 12.8. Both
+of those are the same ship; the difference is entirely earned, and it is earned two ways at once.
+
+    damage  =  base  x  ( 1  +  range bonus  +  streak bonus )
+
+**Range.** A round gains value the further it flies, from **1.0x at the muzzle to 1.75x** across
+a full field crossing. Every other hull in the game teaches you to drift up the screen and close
+the distance. The Lancer wants the opposite: sit at the very bottom and reach. With `pierce 2` as
+standard, a shot fired from the back of your own half crosses the whole arena and hits the rear
+rank hardest — the exact enemies everyone else finds it hardest to reach. It is the only hull in
+the roster that plays at a different **range** than the others, which is a kind of difference
+that stats alone cannot buy.
+
+**The streak.** Every round that lands is worth **+20%**, up to **+100%** at five. It resets to
+nothing on a round that leaves the field without touching anything, and on any hit that reaches
+your hull. A shield spares it, exactly as a shield spares Redshift and Moxie. A piercing round
+counts **once** however many enemies it goes through — pierce is a range perk, not a streak
+engine.
+
+**The sight.** A dashed line runs from the muzzle to the top of the arena, on your own ship only —
+six of them on screen at once would be a cage rather than an aid. It **fades along its length**
+rather than being uniformly faint: bright where you are, still visible where you are shooting.
+A crossbar marks where a round reaches its **full range bonus**, so everything above it is a shot
+at maximum value. Drawn flat with no glow, because a blurred line the height of the play field is
+close to the most expensive thing a canvas can be asked for.
+
+**The tax.** Holding the trigger drops the Lancer to **60% speed**, and gives it straight back the
+instant you release. There is no lingering sluggishness to fight: you plant, you fire, you move.
+A dash is unaffected, because a dash is a decision rather than a shot.
+
+The two bonuses **add** rather than compound, which is deliberate. Multiplied, a perfect shot
+would be worth 3.5x and everything short of perfect would feel like failure. Summed, it caps at
+**2.75x** and a long shot and a hot streak are each worth having on their own — having both is a
+good day, not the only way to play.
+
+The balance model counts a *real* pilot rather than a perfect one: 55% of a field crossing at a
+streak of 2.5, which is x1.91 and puts the Lancer at **8.9 dps**, mid-pack. The ceiling is there
+for people who earn it.
+
+#### The Lads
+
+Deliberately the hardest hull to fly, and not meant to be the best. **Every hull point is a
+live lad**, drawn as his own little fighter, so the V visibly thins as the sector goes on —
+one hit, one lad gone. Six of them at full strength.
+
+The formation is not cosmetic. **It is the hitbox**, computed as
+`(ship width + buffer) × headcount`, so a full wing is by far the widest target in the game and
+a battered one is a genuinely smaller thing to hit. It is also **the gun**: rate of fire follows
+the headcount — but it does not collapse with it. A straight multiple meant the last lad
+standing fired at a fifth of full strength, which made **deliberately dying the correct play**,
+since respawning handed you two more. The survivors fly angry instead:
+
+    rate  =  lads flying  +  Moxie x lads lost
+
+Every lad in the air is worth a full share, and every lad the wing has *lost* is worth whatever
+your **Moxie** is currently worth. At full strength the second term is zero, so a whole wing is
+always worth exactly its headcount, extra max hull buys its full value in fire, and the meter
+only ever speaks for the dead.
+
+##### Moxie
+
+Moxie is **earned, not given**, and it sits in its own meter on the hull panel:
+
+| | |
+|---|---|
+| Kill something | **+0.32** — one kill from cold fills the bar to 40% |
+| Land a hit | **+0.03** (**+0.06** on a boss) |
+| **Lose a lad** | **halved, instantly** |
+| Doing nothing | **−0.12 / second**, constantly |
+| Band | floor **0**, ceiling **0.80** |
+
+One kill buys under three seconds of aggression, a full meter takes under seven seconds to bleed
+out, and it takes a **run of three kills** to reach the ceiling — so the Lads are never *given* a
+floor, they hold one for exactly as long as they keep the fight going. A shield eats a hit without
+touching the meter, exactly as it spares Redshift, but a hit that reaches the wing **halves** it —
+at the ceiling that costs 0.40, which is more than a kill pays back. Chip damage matters more than
+it looks: 27 hits will cap the meter on their own, and only 14 on a boss, where kills are scarce
+and the fight is long.
+
+The floor is a true zero, and that is the point. An empty meter is worth nothing at all: the lads
+you have lost stop counting, and a lone survivor of five is **20% of a wing** and no more —
+exactly the straight headcount that made deliberately dying the right play in the first place.
+Fill it and the same lad is at **84%**. The meter is not a consolation prize for being nearly
+dead; it is the difference between a pilot who is still fighting and one who is hiding. Back off
+and you are a smear on the radar; keep pressing and a single surviving lad is most of a squadron —
+until something clips you, and you start again. And because the bonus counts the
+fallen, a **big V that has been shot to pieces is angrier than a small one**: the last survivor of
+eight fires harder than the last survivor of five. Half a wing shoots noticeably less often — and
+raising max hull with Reinforced Frames makes the V both tougher *and* faster-firing.
+
+**Lads lost stay lost.** There is no free straggler at the end of a sector: a wing that got shot to
+pieces stays that way until something puts the lads back deliberately — Pull the Boys!, a repair at
+the dock, or a pickup. Attrition across a whole run is the shape of the hull, and handing one back
+every sector quietly undid it. It also cost the ability its weight: if the wing refilled on its own
+anyway, spending a charge to regroup was only ever buying time.
+
+Because a wide formation cannot thread a gap the way a single hull can, the Lads **dodge 35%
+further and stay phased a quarter-second longer** than anyone else — enough to actually clear a
+wall of fire rather than dragging a wingtip through it. And note what the balance model assumes:
+a squadron is counted at the wing it *typically* flies, not a full one, because going down
+regroups it at three and every hit costs a lad. Shots leave from whichever lad happens to fire,
+scattered across the V rather than from a single muzzle. Losing lads costs you damage and buys
+you evasion at the same time — which is the entire ship in one trade.
+
+The catch is the respawn. Every other hull comes back whole; the Lads **only ever regroup
+three**, however big the formation used to be, so going down costs you half your wing until you
+can repair it back. Healing flies a replacement in rather than patching plating, and **Close Ranks**
+puts the entire V back in the air at once — and every crewmate back to full hull with it, plus
+1.5 seconds where nobody can be touched, so the reset can't simply be undone as it lands. It
+restores; it does not resurrect, so a downed pilot still has to wait out their respawn.
+
+#### The Vanguard
+
+The carrier plays by different rules, and both of its controls do something else entirely.
+
+**Fire launches a fighter.** The Vanguard carries **ten**, and the trigger scrambles one at a
+time. A fighter climbs the screen firing all the way, turns at the top, and flies home to land —
+a round trip of about four seconds, and the catapults run fast enough that the whole wing is
+usually airborne at once. They carry **your refits with them**: damage, split barrels, seekers,
+crits, burn, chain, even a Tail Gun. Whatever you draft, they fly with.
+
+With a full deck that makes the Vanguard the **hardest-hitting hull in the fleet** — around 14
+sustained damage a second against the Weaver's 10.5. That is deliberate, and it is the only
+reason the rest of the design works: it is the sole ship whose damage can be **shot out from
+under it**.
+
+They can also be shot down. A fighter takes two hits, trails smoke after the first, and anything
+that dies is **gone from the bay until the deck rebuilds it**, seven seconds per replacement —
+which cannot keep pace with a sector that is actually shooting back. Losing one fighter every
+four seconds costs about a third of your damage; every second and a half and the Vanguard drops
+below a **Bulwark**. With an empty bay it cannot attack at all until something lands. A sector break recalls
+every sortie so nothing is stranded in open space, but it does **not** replace the dead — a wing
+shot to pieces in the last thirty seconds starts the next sector short and rebuilds on the clock
+like any other loss. The flight deck readout on the HUD shows the whole picture: **blue** for aboard, pulsing **yellow** for out attacking, and an empty **black** berth for one that was shot down — with a
+thin progress bar underneath tracking how far the deck has got toward its next replacement.
+
+**Dash raises a forcefield.** The Vanguard is far too heavy to slip a shot, so instead it plants
+itself and throws up a sphere for a second and a half — on a **6.8 second cooldown**, twice any
+other hull's, because at dash speed it could simply be held up permanently. It covers the carrier, its hired escorts
+*and* its fighters, and unlike the Bulwark's forward arc it burns incoming fire from **every**
+angle — including from below.
+
+The trade is real: five hull and a bubble, against the slowest ship in the fleet, no way to aim,
+and damage that lives in six fragile things you do not directly control.
+
+### Summons pay nothing
+
+The Warden, the Vizier and the Emperor can all summon escorts, and all three can
+keep doing it for as long as the fight lasts. While those kills dropped loot,
+each of them doubled as a scrap-and-repair dispenser you could farm instead of
+fight — at high luck a hundred summons produced fifty-five free repairs.
+
+Summoned escorts now carry no cores and are flagged `barren` at the spawn, so
+`dropLoot` refuses them outright. They still count for the kill tally and for
+contracts: they are a threat to clear, not a resource. The flag is set where the
+enemy is created rather than tested by kind at the drop, so the reason travels
+with the thing it applies to. Bosses themselves still pay their crew life and
+their repair, and the ordinary rank and file are untouched.
+
+### Difficulty
+
+The host picks it in the lobby, and it is deliberately narrow. **Hard mode does not inflate a
+single health bar or damage number** — it changes *what you fight*:
+
+- **The rank and file promote far earlier and far more often.** Heavy ships start filtering into
+  the formations from **sector 4** instead of 11, and the promotion rate runs 30 points higher at
+  every depth after that. A sector-13 wave that would be 61% cannon fodder on normal is closer to
+  a third.
+- **The escort screen a boss arrives with is elites, not grunts.** That row is the only thing
+  hard mode changes about a boss fight — the boss itself, its health, and everything it summons
+  are all untouched, so the encounter you learned is still the encounter you fight.
+
+Everything else is identical: same bosses, same health, same damage, same drops.
+
+Under the **BRIEFING** tab is a **RESET PROGRESS** button — it wipes the callsign's medals,
+unlocks and ships back to a fresh account. It takes two clicks and only works from the title
+screen, so nobody can reset out from under a live crew. Handy for starting over alongside
+somebody new.
+
+### Awards
+
+A fourth tab on the title screen. Purely cosmetic — they unlock nothing, cost nothing and
+change no odds — and they are kept forever against your callsign. Locked ones show their
+requirement but hide their name.
+
+Nearly all of them are **earned by the whole crew at once**: the Covenant shares lives and scrap,
+so it shares credit. If your crewmate lands the killing blow on the Emperor, you both get it.
+The one exception is *Nothing Left to Buy*, which is about your own hangar shelf and cannot be
+earned on somebody else's back.
+
+Felling each of the four bosses; finishing on Hard; finishing beside at least one crewmate;
+three Starcoin positions in a run; twelve tips in a run; and owning every permanent unlock.
+**RESET PROGRESS** clears them along with everything else.
+
+### The loadout
+
+Permanent unlocks are **single, one-off purchases** — there are no levels, so nothing stacks
+into three spare lives. More importantly, you may only **equip two of them** for any given run.
+Owning everything is the long game; choosing which two to fly with is the decision you make
+before each launch.
+
+| Unlock | Effect |
+| --- | --- |
+| Reserve Bay | +1 starting crew life |
+| Munitions Contract | +20% damage |
+| Reinforced Frames | +2 starting hull |
+| Tuned Reactors | +15% move speed, −25% dash cooldown |
+| Field Requisition | Start the run with a free draft |
+| Trade Licence | +2 items on your Starbase shelf |
+| Veteran's Escort | Launch every run with a wingman already flying |
+| Munitions Locker | +1 ability charge at the start of every run |
+| The Black Ledger | Sector-clear drafts offer **4** upgrades instead of 3, and +20% cores |
+
+Reserve Bay, Field Requisition and the Black Ledger's core bonus are crew-wide — one pilot
+carrying them covers everybody. The rest are personal, including the Black Ledger's extra draft
+card and the Trade Licence's wider shelf.
+
+### Rarity and build paths
+
+Four tiers, drawn at fixed odds:
+
+| Tier | Chance |
+| --- | --- |
+| Common | 70% |
+| Uncommon | 21.5% |
+| Rare | 7% |
+| Contraband | 1.5% |
+
+The tier is rolled *first* and an upgrade drawn uniformly from it, so those odds hold no matter
+how many upgrades happen to sit in each tier — adding ten new commons doesn't quietly drown out
+the rares.
+
+**Luck** bends them, and it does so *proportionally*: every tier above common is scaled by
+exactly its own share, so **+10% luck is +10% relative**. A 21.5% uncommon becomes 23.65%, rare
+7% becomes 7.7%, contraband 1.5% becomes 1.65%. Common absorbs the whole difference, which keeps
+the four odds summing to one — there is no normalisation step afterwards that could quietly
+distort the ratios. *Loaded Dice* is worth +15% luck each, tips at the bar +2%, and the whole
+stat is capped, and at the cap 70/21/7/2 becomes 40/42/14/4. Luck also makes salvage worth more
+and repair drops more frequent.
+
+Contraband is deliberately a once-a-run sight rather than a tier you farm.
+
+The strongest upgrades sit at the end of a **build path** rather than behind a lucky roll.
+They simply do not appear in your draft or on your shelf until you've earned the way in:
+
+| Upgrade | Needs first |
+| --- | --- |
+| Locksight Array *(contraband)* | 3 × Seeker Chips |
+| Phantom Protocol *(contraband)* | 2 × Ghost Protocol |
+| Tar Rounds *(contraband)* | 2 × Concussion Rounds |
+| Scrap Protocols | 1 × Salvage Magnet |
+| Death Blossom | 1 × Heavy Slugs |
+| Pyre Doctrine | 1 × Incendiary Tips |
+| Muster Beacon | 1 × Scrap Protocols |
+| Cascade Coils | 1 × Arc Conduit |
+
+That's the difference between drawing a winning run and building one — you can still get there,
+but you have to commit picks to the path.
+
+There is one exception to all of it. The Starbase after the **Viziers** — the last shore leave
+before the throne room — clears its board and offers a single job: **Regicide**, kill the
+Emperor. It cannot be failed, and it pays **one medal**, the only contract reward that outlives
+the run. A cores payout would be worthless with no sector left to spend it in, so finishing the
+game quietly pays you for finishing the game.
+
+Contracts pay in one of two **requisition** tiers. The gentler jobs — Flawless Sortie, Escort
+Duty, Salvage Quota — now pay an **uncommon requisition**, which guarantees uncommon or better.
+The demanding ones still pay a **rare requisition**: rare or better, and the only place gated
+contraband can be smuggled in.
+
+**Except on the black market.** Two contraband pieces need no build path at all and can turn up
+in any draft:
+
+- **Redline Injectors** — double speed and a fifth off your dodge cooldown, for 40% of your damage.
+- **Blood Tithe** — +3 max hull for you, and every crewmate loses one of theirs. Nobody is
+  tithed below a single point, and flying alone it simply costs nothing.
+- **Reaper's Due** — a one-in-twenty chance that a kill mends a hull point.
+- **Redshift Coils** *(needs Vector Thrusters)* — fly untouched and you wind up over twenty
+  seconds to +75% speed and −50% dodge cooldown. One hit and the whole thing is gone.
+- **Gutted Reactor** — triple fire rate, and your ship's ability core is ripped out for good. The
+  HUD strikes the ability panel through and marks the charges dead, because they will never fire
+  again.
+
+The other three sit behind build paths, which meant a **rare requisition** — the payout for a
+completed contract — could never show you one: a pilot who hadn't already built toward Locksight
+simply never saw it. Requisitions now **waive those gates**, smuggling a build-path piece into
+roughly a quarter of payouts. It is the one place in the run where you can be handed something
+you never worked toward, which is rather the point of contraband.
+
+---
+
+## Audio
+
+Drop audio files into **`music/`** — nothing is hardcoded, the server scans the folder at
+request time and the client asks for the list.
+
+- A file named **`Menu.*`** is the lobby theme. It plays on the title screen, in the crew
+  lobby, and again after a run ends.
+- Files named **`Starbase - ….*`** are the lounge tracks; one is picked at random each visit,
+  avoiding an immediate repeat. Add as many as you like.
+- A file named **`Boss - <name>.*`** is bound to that encounter — `Warden`, `Praetor`
+  (or `Preator`), `Vizier` and `Emperor` are all recognised, so each boss gets its own theme.
+  Any **other** `Boss - …` file is kept as a spare and used for encounters that have no theme
+  of their own; it never turns up as ordinary sector music.
+- **Every other file** joins the sector rotation. A fresh track crossfades in on every sector
+  change, shuffled so you don't hear the same one twice in a row.
+- If no `Boss - …` files exist at all, the last rotation track alphabetically is held back and
+  used for every boss instead.
+- Alternate takes (`Track.mp3` and `Track II.mp3`, or `Track (1).mp3`) are treated as separate
+  tracks and get distinct display names.
+- `.mp3`, `.ogg`, `.wav`, `.m4a`, `.webm` and `.flac` are all served, with HTTP range support
+  so browsers can stream and seek rather than download whole files up front.
+
+**Sound effects are synthesized in the browser** with the Web Audio API — oscillators and
+filtered noise, no sample files to download. Shots, impacts, explosions (three sizes, the
+biggest reserved for Wardens), hull damage, shield pings, dashes, respawns, each pickup type,
+sector-clear fanfares, boss arrivals and phase changes, draft confirmations, UI clicks and
+run-end stings. Your own ship is louder than your crewmates', repeated sounds are rate limited,
+and a hard voice cap plus a compressor keep a screen full of explosions from turning to mush.
+
+Volume sliders live in the bottom-right corner (they fade out until you reach for them) and
+persist between sessions. Browsers block audio until you interact with the page, so the first
+click is what starts the music.
+
+---
+
+## Architecture
+
+The server is **authoritative**: it owns all game state, simulates at a fixed 60 Hz and
+broadcasts JSON snapshots at 30 Hz (~2 KB each). Clients send only inputs.
+
+```
+server/
+  index.js      HTTP static host, music streaming, WebSocket rooms, profile persistence
+  game.js       the simulation — formations, dives, supports, collisions, snapshots
+  bosses.js     the boss roster and the shared attack primitives they draw from
+  starbase.js   shop stock generation, service pricing, what a docked pilot sees
+  contracts.js  the contract board — conditions, scopes and payouts
+  ws.js         vendored RFC-6455 WebSocket server + client (zero dependencies)
+  upgrades.js   the draft pool, including the Black Ledger risk tier
+  ships.js      ship classes and the medal economy
+  constants.js  world size, tick rates, enemy/bullet kinds, boss-to-sector mapping
+public/
+  index.html    lobby, hangar, draft, starbase and run-end UI
+  client.js     netcode, input, snapshot interpolation, local prediction
+  render.js     neon-vector canvas renderer — every sprite drawn in code
+  audio.js      music crossfading and the synthesized sfx bank
+music/          your tracks; Menu.*, Starbase - *, Boss - <name>.*, and the rotation
+misc media/     artwork; anything named Starbase* backs the bar
+data/
+  profiles.json created on first run; medals and unlocks per callsign
+```
+
+**Adding a boss** means adding one object to `server/bosses.js` with a `step()` and optionally
+a `damageScale()`, then pointing a sector at it in `bossForSector()`. The attack primitives at
+the top of that file (`radial`, `shotgun`, `spiral`, `phalanx`, `artillery`, `mines`,
+`sabotage`, `summon`, `aegis`, `decoys`, `blink`) are shared, which is how the Emperor replays
+every earlier boss's kit without duplicating a line of it.
+
+**Hidden information stays hidden.** The Vizier's decoys are sent to clients with the real
+boss's health values and no distinguishing flag, so there is nothing in the network traffic to
+tell them apart. The single boss health bar is driven by a separate top-level snapshot field
+rather than by any one entity.
+
+**The sky changes.** Each five-sector chapter has its own celestial backdrop drawn behind the
+field — a ringed world, a red giant, a comet drift, a spiral galaxy, a nebula, and finally the
+Emperor's black hole. It starts small and faint at the top of a chapter and **swells and
+brightens with every sector you clear**, reaching full size on the boss, then the next one
+begins small again. The horizon is a progress bar. It's derived from the sector number alone,
+so it needs nothing on the wire, and the title screen drifts slowly through all six as its own
+background art.
+
+**Netcode.** Clients buffer snapshots and render 100 ms in the past, interpolating entities by
+id, so other ships and enemies move smoothly between 30 Hz updates. Bullets carry their
+velocity and are rewound to render-time instead of interpolated. Your own ship is
+**predicted locally** from your inputs and gently reconciled toward the server position, so
+steering feels instant even on a laggy link.
+
+**Rooms.** Each 4-letter code is an isolated `Game` instance. Players can join or drop mid-run
+without disturbing the simulation; the host role transfers automatically if the host leaves.
+
+---
+
+## Tests
+
+```
+npm test
+```
+
+Four suites, 1,582 checks, no browser required:
+
+- **`test/gametest.js`** — drives the `Game` class at thousands of ticks per second: content
+  sanity, formations and dives, support auras, artillery, every boss's signature mechanic
+  (the Warden's ring, the Preator's invulnerable guard, the Vizier's decoys and sabotage, the
+  Emperor's kit accumulation), the Starbase economy, wingmen (formation, escort fire,
+  interception, the cap, persistence), every contract's pass *and* fail path, the medal
+  economy, the two-slot loadout and what each unlock is worth, every reworked and trade-off
+  upgrade, drafting, shared lives and grounding, game over, a full 26-sector victory,
+  snapshot shape, mid-run joins and leaves.
+- **`test/clienttest.js`** — static analysis of the browser client: every element it wires up
+  exists in the markup, its imports resolve, its world constants match the server, every enemy
+  kind and boss has a distinct silhouette, and every event the server can emit has a sound.
+- **`test/clientboot.js`** — boots the real client inside a stubbed DOM and drives it with
+  synthetic server messages: handshake, lobby, a live sector containing every enemy kind and
+  bullet flavour, every sound effect, per-boss music swaps, the draft, the Starbase (including
+  buying), run end, input streaming and disconnect recovery.
+- **`test/simtest.js`** — boots the real server and plays live sectors over real WebSockets with
+  three bot pilots: static file serving, the music manifest, byte-range requests,
+  path-traversal rejection, host-only permissions, a full Starbase visit with shared-wallet
+  purchases, hiring an escort, signing a crew contract, disconnects and malformed input.
+
+The network suite jumps sectors using a debug message that is **only** enabled when
+`SC_TEST_HOOKS=1` is set in the environment. A normal server — including one you've tunnelled
+to the internet — ignores it entirely.
+
+---
+
+### Rounds have a range
+
+A shot holds its size for a while, then thins out, and finally winks out. How far it gets is
+proportional to how big it started — which turns bullet size from pure upside into a real choice.
+
+| Calibre | Hulls | Full size to | Gone at |
+|---|---|---|---|
+| **Big** (1.5) | Lancer, Bulwark | 840px | 1335px |
+| **Medium** (1.0) | Scout, Weaver | 560px | 890px |
+| **Small** (0.72) | The Lads, Vanguard | 403px | 641px |
+
+The pilot band is 732px tall, so a big round crosses the whole arena and a small one does not.
+**Heavy Slugs** now buys reach as well as bulk; **Twin Feed** costs it. Damage is untouched all the
+way down — thinning costs you the hitbox and eventually the round, but never the hit itself, which
+would fight the Lancer's range-damage curve head-on.
+
+Two things fall out of the implementation. The radius is already `b.r`, which the client reads off
+the wire and the collision pass uses directly, so a thinning round narrows its own hitbox and
+draws itself correctly with **no client changes at all**. And travel is *accumulated* rather than
+measured from the muzzle: the Weaver's rounds home, and a curving shot must never be able to
+un-shrink by turning back.
+
+It also settles what each hull is *for* without another stat line. A Lancer's rounds hold full
+size for 840px against a 656px range bonus, so the marksman is never punished for doing the one
+thing it is paid for.
+
+**A fighter's gun is its own.** The Vanguard is listed at the small calibre, but its rounds are not
+fired by the carrier — they are fired by craft out over the field, at whatever is in front of them,
+including divers and ambushes coming *down* the arena. So fighter rounds carry a 1.45x multiplier
+on the hull's calibre, giving them ordinary reach while still scaling with refits.
+
+The first attempt gated fighters on altitude instead — hold fire until you have climbed — which
+looked elegant and was wrong: everything that approaches from below the line became unhittable.
+Anything that answers "the round does not reach" with "then only shoot from up close" has to be
+checked against the enemies that do not politely wait up there.
+
+### Escorts and fighters have identities
+
+Wingmen and fighters go over the wire as positional arrays, and the client used to interpolate
+them slot by slot with a bail-out when the count changed. That bail-out only caught a craft
+arriving or leaving *alone*: one fighter dying while another launched kept the length identical
+while shifting every craft behind it a place, so each was eased toward a stranger's position — and
+inherited its heading flag, which flipped the sprite end-for-end for a frame.
+
+Each craft now leads with its id and the client pairs on that, placing anything with no history
+rather than easing it from nowhere. A structural test pins both halves, because the two only work
+together.
+
+### The field
+
+Pilots have the **whole arena**, with the same 34px margin at the top as at the bottom. They used
+to be penned into the bottom 42% of it, the way the cabinets did it, but the hulls have since
+grown mechanics that want the room: a Lancer is paid to hold the far end, a Scout jumps most of a
+screen, and a Bulwark holding a lane for its crew should get to choose which lane.
+
+Sharing the air with the entry lane has one consequence worth naming. A wave that has not begun
+its run is off-screen and cannot run anyone over — the same rule the bullet pass already used —
+so parking at the top edge is a risk you can see coming rather than a free kill from nowhere. A
+formation that has *arrived* will still happily fly through you.
+
+## Performance
+
+The game adapts to the machine it is on. There is nothing to configure, but the
+**Settings** tab on the title screen will pin a level if you would rather choose.
+
+| Tier | Resolution | Glow | Stars / particles | Side panels |
+|---|---|---|---|---|
+| **FULL** | native, up to 2x | everything | 220 / 260 | 60Hz |
+| **HIGH** | 1.5x | 60 blurred draws per frame, pilots exempt | 180 / 220 | 60Hz |
+| **BALANCED** | 1x | crew only — the field goes matte | 130 / 150 | 30Hz |
+| **POTATO** | 0.75x | none | 70 / 70 | jammed |
+
+**It moves on its own.** The client times its own work each frame — not the gap
+between frames, which would mistake a backgrounded tab for a slow GPU — and
+steps down a tier when the 80th percentile of the last 90 frames goes over 21ms,
+back up when it drops under 12.5ms. The gap between those two numbers is
+deliberate, and every change is followed by a settling period, so a big
+explosion cannot start it oscillating. Picking a level by hand stops the
+automation and is remembered.
+
+### Settings
+
+Everything adjustable lives in one tab on the title screen: the quality picker,
+the music and SFX sliders, and two interface toggles. The audio bar in flight is
+the same controls in a smaller box — both are views of one model, kept in step
+by a single `syncSettings()` pass rather than by each control updating its
+opposite number, which is how those pairs drift apart.
+
+In flight the bar and the performance readout are both hidden. **M** summons the
+bar, **F** the readout, and either can be pinned on permanently from Settings —
+the hotkeys and the checkboxes drive the same two flags, so they can never
+disagree.
+
+Three things carry the savings:
+
+**Glow is metered, not switched off.** Canvas `shadowBlur` is a full gaussian
+pass per draw call and it dominates everything else on integrated graphics — a
+busy sector-24 frame asks for 255 of them. Rather than thread a quality check
+through forty-odd call sites, the renderer installs an accessor over
+`shadowBlur` on its own context, so one flag governs the lot. Each tier gets a
+budget of blurred draws per frame; when it runs out the rest of the field draws
+flat. The budget is topped back up before the pilots are drawn, so a crowded
+screen never costs you the ability to find your own ship. BALANCED spends its
+whole allowance on the crew: your ship, your wingmen and your fighters still
+burn while the rank and file go matte, which reads as art direction rather than
+a downgrade.
+
+**The sky is drawn once.** The backdrops are gradients and dozens of wide
+ellipse strokes, re-rasterised sixty times a second for a picture that barely
+moves. Below FULL each scene is painted once into an offscreen canvas and
+blitted after that. The swelling and brightening that track your progress
+through a chapter are applied at blit time, so the part that carries meaning
+survives; the internal drift is what is lost.
+
+**The starfield batches.** Two paths, one per colour, with depth quantised into
+four alpha bands — the per-star `fillStyle` and `globalAlpha` writes cost more
+than the pixels did.
+
+**And on POTATO the sensors go out.** The ship portrait is the whole hull
+re-rendered with its glow every frame, and the radar is a sweeping gradient over
+a full redraw; between them the two side panels were costing **~450 canvas
+operations a frame**, which is about what the entire play field costs. On the
+bottom tier they stop being live feeds: each is painted once as a dead screen —
+`HULL FEED · sensors offline`, `SCAN JAMMED · low-power mode` — and never
+touched again, measured at zero ops per frame thereafter. The flight stick stays
+live, because that one is your own hand on the controls rather than a sensor,
+and it is cheap. Jamming beats blanking: a scrap-built ship on the Rim losing
+its sensors reads as the setting rather than as a missing feature.
+
+The panels borrow the renderer to draw hulls onto their own canvases, so the
+glow gate is installable on any context rather than bound to the play field's —
+without that they kept full glow at every tier, which is exactly the bug the
+tier system was meant to prevent.
+
+Measured with the two benches, on a real sector-24 frame (49 enemies, 152
+rounds):
+
+```
+npm run bench          # both
+npm run bench:sim      # server tick cost by sector
+npm run bench:render   # draw calls and blurred passes by tier
+```
+
+`bench:render` counts the work handed to the canvas rather than timing pixels,
+since there is no browser in the test environment. FULL asks for 255 blurred
+passes a frame; BALANCED asks for 86 and POTATO for none, which with the
+resolution drop is roughly two orders of magnitude less pixels-times-operations.
+
+The server was never the problem, and the sim bench says so: 0.5ms mean and
+3.3ms worst-case per tick in the heaviest sector, against a 16.67ms frame. On a
+local game the client had been spending the rest.
+
+### The loop
+
+The tick cost being small does not mean the loop keeps time, and for a while it
+did not. Two faults, both of which read from the cockpit as input lag:
+
+**The sim ran in slow motion under load.** The catch-up was
+`Math.round((now - last) / TICK_MS)`, which throws away the remainder on every
+callback. A loop firing at 22ms — which is what happens when one laptop is
+running the server *and* a browser — rounds to a single 16.67ms step, so the
+world advanced at three-quarter speed for as long as the load lasted. Measured
+under a synthetic stall it was **45.7 ticks/sec against a target of 60**. Your
+ship was not responding late; everything including your ship was moving slowly.
+It now carries the fraction in an accumulator, which measures **60.2** under the
+same stall, and refuses to replay a gap longer than five steps because a laptop
+lid is not time anyone can honestly simulate.
+
+**Snapshots were counted per callback, not per step.** So a late frame delayed
+the picture as well, dropping delivery from 20Hz to about 14Hz. Counting in
+simulation steps holds it at 50ms.
+
+Alongside those, the jitter buffer was padding a good link like a bad one —
+`p90 * 1.6 + 40` sat a *local* game at ~160ms of deliberate delay. It is now
+`p90 * 1.35 + 22` with a 70ms floor, which is ~90ms on a clean link, and input
+is sampled at 60Hz rather than 30. A simtest asserts the tick rate and the
+snapshot cadence directly, because "the tick is cheap" and "the loop keeps time"
+are different claims and only one of them was being tested.
+
+## Tuning
+
+Most of the feel lives in a few places:
+
+- `server/game.js` → `ARCHETYPES` (enemy hp/speed/fire rate/aura radius), `WARDER_REDUCTION`
+  and `CANTOR_RATE` (how much the supports matter), `spawnLevel` (wave composition and the
+  difficulty curve) and the dive scheduler in `stepEnemies`.
+- `server/bosses.js` → per-boss `baseHp`, `hpPerTier`, attack selection and cooldowns.
+- `server/starbase.js` → `RARITY_PRICE`, `MAX_WINGMEN` and the service pricing curves.
+- `server/contracts.js` → the board. A contract is an object with `fail(g)` (checked every
+  tick), `done(g)` (checked on a sector clear), a scope and a reward; the counters it reads
+  live on `game.ctr`.
+- `server/upgrades.js` → the draft pool; add an entry with an `apply(player, game)` and it
+  appears in rotation immediately. `risk: true` only drives the RISK badge in the UI.
+- `server/game.js` → `HOMING_TURN` is the radians-per-second a bullet may turn per point of
+  `homing`, and so controls every seeking effect in the game at once. A Seeker Chip stack is
+  worth about 4° of bend over half a second; Locksight Array is worth a full lock.
+- `server/ships.js` → ship classes, the permanent unlocks and `LOADOUT_SLOTS`.
+- `public/audio.js` → the `SOUNDS` table. Each entry is a couple of `tone()` / `noise()` calls;
+  tweak frequencies and durations there, or add a new name and reference it from `handleEvents`.
+
+- `server/ships.js` → the `FIGHTER` block holds every carrier tuning number in one place —
+  fighter speed, hit points, their share of the carrier's damage and fire rate, rebuild time and
+  forcefield duration. `game.js` reads them from there rather than keeping its own copies, and
+  `hullDps()` models the sortie from the same numbers so the balance tests cannot drift away
+  from what the simulation actually does. A test measures 30 seconds of real carrier fire and
+  fails if the model and the sim disagree by more than 20%.
+
+### On the wire
+
+Snapshots are the thing that makes or breaks a wifi game, so they are measured rather than
+guessed at. A busy four-player sector deep in the run used to cost **279 KB/s per client**;
+it now costs about **105 KB/s**, and a standing test fails if a snapshot ever grows past
+7 KB or the link past 140 KB/s.
+
+Two changes got it there:
+
+- **Enemies were 74% of the payload**, at ~140 bytes each — mostly JSON keys for a dozen
+  booleans that are almost always zero. Every enemy flag now rides in a single `q` bitfield,
+  and any field sitting at its default is simply left off; a full-health enemy doesn't even
+  send its maximum. That is ~55 bytes each. The client expands `q` back into named flags as
+  it interpolates, so nothing downstream had to change, and a test compares the two flag
+  tables and fails if they ever drift apart.
+- **The interpolation buffer is measured, not guessed.** The client renders slightly behind live
+  so it always has two snapshots to interpolate between. That delay only has to cover *jitter* —
+  the wobble in when snapshots arrive — so it is derived from the 90th-percentile gap on the
+  actual link, easing between 100ms on a LAN and up to 420ms across a continent. A stall is
+  explicitly not jitter: gaps over 200ms are ignored, so one freeze cannot leave the buffer
+  permanently inflated. Press **F** in flight for a frame-rate and link readout.
+- **Broadcast dropped from 30Hz to 20Hz.** Everything positional is already interpolated on a
+  100ms buffer and bullets are dead-reckoned from their velocity, so 50ms between snapshots
+  still sits well inside the window — it just costs a third less.
+
+A note for anyone measuring this themselves: `snapshot()` drains the event queue, so a harness
+that steps the sim for a while and *then* takes one snapshot will read a huge fake backlog of
+events. Both measurement traps cost me a wrong answer before the real one.
+
+### If the link drops
+
+A dropped pilot **keeps their seat for three minutes**. Reconnect on the same callsign and you
+are put back exactly where you were — hull, refits, charges, escorts, kills, score, the lot —
+rather than rejoining as a fresh pilot with nothing. Losing a forty-minute build to one flaky
+moment on the wifi is the worst thing that can happen in a co-op session, and holding the seat
+costs nothing. Pressing **LEAVE** deliberately gives the seat up; only a dropped link holds it.
+An empty room stays alive only while somebody still has a seat waiting in it.
+
+### Still on the list
+
+Nothing outstanding. The Starship rework is complete: the Vanguard carrier shipped with its
+fighter bay, its forcefield and Full Sortie.

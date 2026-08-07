@@ -1,0 +1,16 @@
+{
+  "name": "starfall-covenant",
+  "version": "1.0.0",
+  "description": "Online multiplayer level-based roguelite co-op arcade shooter",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node test/gametest.js && node test/clienttest.js && node test/clientboot.js && node test/simtest.js",
+    "bench": "node test/bench.js && node test/renderbench.js",
+    "bench:sim": "node test/bench.js",
+    "bench:render": "node test/renderbench.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {}
+}
