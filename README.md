@@ -27,6 +27,11 @@ Then open **http://localhost:3000**.
 The console prints a `http://192.168.x.x:3000` address — anyone on the same wifi can use that.
 To play with people elsewhere, run `npx localtunnel --port 3000` and share the URL it prints.
 
+On **Render**, use `node server/index.js` as the start command. Permanent medals, awards and
+hangar unlocks are mirrored into a two-year cookie in each pilot's browser, so they survive a
+free instance sleeping or being rebuilt even though Render's local filesystem does not. The
+same browser can change callsigns without changing profiles; clearing its cookies starts fresh.
+
 Requires Node 18+. There are no dependencies to install: the WebSocket layer is vendored
 in `server/ws.js`.
 
@@ -50,8 +55,8 @@ One player clicks **CREATE CREW** and shares the 4-letter code. Everyone else ty
 
 1. **Clear a sector.** Enemies swoop in on arcs, lock into a swaying formation, then peel off
    to dive at whoever is closest — unless the sector turns out to be an **ambush**, see below.
-2. **Draft.** Every pilot independently picks 1 of 3 upgrades. Green-bordered cards are
-   *crew* upgrades — they benefit everybody.
+2. **Draft.** Under Standard crew rules, every pilot independently picks 1 of 3 upgrades.
+   Green-bordered cards are *crew* upgrades — they benefit everybody.
 3. **Fight a boss** every fifth sector, then **dock at a Starbase** to spend your scrap.
 4. **Repeat**, harder, until the Emperor falls on sector 26.
 
@@ -104,13 +109,19 @@ Beyond the grunts, weavers, shooters, tanks and elites:
   often. A Cantor turns a lazy formation into a meat grinder.
 - **Tanks** occasionally fly with a **captured escort** in tow, tethered alongside and labelled.
   Kill the Tank and the prisoner joins your wing for free — or a crewmate's, if your own wing is
-  already full. About one Tank in sixteen is carrying one, so it's worth checking before you
+  already full. About one Tank in eleven is carrying one, so it's worth checking before you
   pick a target.
+- **Splitters** arrive in sectors 3–4: light formation hulls that break into two weak Minions
+  when destroyed. The children count as kills but carry no additional salvage.
 - **Bastions** appear from sector 11 and lob **artillery shells** at the ground you are standing
   on *right now*. The shell paints a marked circle where it will land, tightens the reticle as
   it falls, and then detonates in a blast radius for two hull — catching wingmen and anyone
   else standing in it. It never tracks you, so the counter is simply to walk out of the circle.
   The Preator and the Emperor use the same shells.
+- **Mine Layers** join the back row from sector 18. They can maintain at most two mines at once.
+  A mine guides toward a pilot, loses acceleration as it closes, and brakes harder with age
+  until it locks in place nearby. It lingers as an obstacle before bursting into a ten-round
+  radial pattern; the Viziers use the same guidance with a shorter fuse.
 
 ### The cockpit
 
@@ -224,7 +235,7 @@ gone.
 
 - **Cores** are scrap. You pull them out of wrecks, you spend them at the Starbase, and they
   are **gone when the run ends**.
-- **Medals** are what you keep — exactly **one per boss felled**, banked to your callsign.
+- **Medals** are what you keep — exactly **one per boss felled**, saved to your browser profile.
   Spend them in the **Hangar** on permanent unlocks and on the extra ships.
 
 ### The ships
@@ -240,7 +251,7 @@ distinct escort hull of their own.
 | **Lancer** | A rail gun that wants range and punishes waste. Shots hit harder the further they fly, it cannot manoeuvre while it shoots, and every round that lands stacks the next one. | **Lance Volley** — *every* pilot fires a column-clearing beam |
 | **Weaver** | One seeking round, a paper hull, and a thread between everything it touches. Its own gun is the weakest in the fleet; the **web** is what makes it worth flying. | **Snare Field** — 7 seconds of drag on every enemy round that crosses it. Friendly fire passes clean |
 | **The Lads** | Not a ship. Six lads flying a V who insist this counts, and somehow the paperwork went through — every hull point is one of them. Fastest hull in the fleet, shortest dodge cooldown, weakest guns. | **Close Ranks** — the whole crew snaps back to full strength, untouchable for 1.5s |
-| **Vanguard** | A carrier — the largest hull in the fleet, and the slowest. Never fires a shot itself. | **Full Sortie** — scrambles the whole bay at once, and puts a fresh escort on every crewmate's wing |
+| **Vanguard** | A carrier — the largest ordinary hull in the fleet, and the slowest. Never fires a shot itself. | **Full Sortie** — scrambles the whole bay at once, and puts a fresh escort on every crewmate's wing |
 
 Two of those are crew-wide, which makes the choice of who flies what a squad decision rather
 than a personal one.
@@ -261,7 +272,8 @@ takes. Core income per kill is flat while everything else in the game gets deare
 capacity would have sat permanently full by sector fifteen.
 
 **Golems.** Hold still for a second and a half and she raises a three-hull mass of reanimated wreckage that
-stands in a wall ahead of her. Moving cancels it, which is the whole tension: the price of a wall
+stands in a wall ahead of her. The orbiting salvage sigil and 66% speed reduction make the channel
+visible and vulnerable; moving still cancels it, which is the whole tension: the price of a wall
 is the one thing a two-hull ship cannot spare. Unlike an escort a golem soaks a burst rather than a
 single round, and she can hold three. They phase when she dashes or jumps, exactly as an escort
 does, and they fire slowly — 0.55 rounds a second at three-quarters of her damage. They take
@@ -278,24 +290,78 @@ of one still leaves a wreck, and hauling them back off the bench is the single b
 The wreck remembers whether a life was actually spent on it, so nobody is refunded one they were
 never charged.
 
-The hull panel shows what the meter can pay for right now — **RAISE**, **BREAK**, **RESCUE**,
+The hull panel shows what the meter can pay for right now — **AMALGAM**, **RAISE**, **RESCUE**,
 cheapest first, so the row reads as a ladder and you can see how far up it you are.
 
 **Requiem.** She plants a shrine that drags every core on the field into the crew's bank from 300px
-away, and throws a kamikaze amalgam for every three cores it swallows — counted in cores, not in what they were worth, since one core off a decent enemy is worth more than the whole threshold on its own — which makes her the only hull in
+away, and throws a kamikaze amalgam for every four cores it swallows — counted in cores, not in what they were worth, since one core off a decent enemy is worth more than the whole threshold on its own — which makes her the only hull in
 the game that profits from *somebody else's* kills. Placing it costs a charge and no
 Choir, so it is always worth doing, and it stands for a full minute — long enough to be a
 *place* rather than a burst.
 
-**Pressing the ability again breaks the shrine** and cashes it in for three amalgams at once, and
-*that* is where the Choir goes. A standing shrine is income; a shattered one is three bodies right
-now. Breaking it costs **no charge at all** — the charge bought the shrine when it went
-down, and cashing it in is a decision about the meter and nothing else. If the meter is too thin to
-pay, the press is refused outright: the shrine stays up and nothing is spent, because an ability
-that cannot do its job must not eat anything on its way past.
+With a shrine standing, **tap Q to raise one amalgam at the Reliquary** for 20% of the Choir—less
+than a golem's 30%. The shrine remains standing, and the follow-up costs no Requiem charge. If the
+meter is too thin, the press is refused without spending or disturbing the shrine.
+
+With a full Choir and fewer than three charges, **hold Q for 2.5 seconds** to turn the entire meter
+into one Requiem charge. The same salvage sigil surrounds the hull and her speed is reduced by 66%
+for the duration. A short press still performs the normal Requiem action.
 
 The shrine is a salvage rig, so **Salvage Magnet widens it** exactly as it widens the pilot's own
 pickup radius. It would be strange for the machine she built to ignore her own kit.
+
+#### The Last Light — *secret*
+
+Defeat the Emperor with the shared crew-life counter at **exactly zero** and every pilot present
+earns the Last Light. It hides behind the Scout card, which turns neon yellow on a double-click.
+
+The bare ship is a pathetic **one-hull core**: 190 speed, a tactical jump, and a ponderous
+2.48-dps gun. Nine phased subsystems make the complete flagship a ten-hull composite and the
+largest player ship in the game. Its complete form is one contiguous flagship—Crown deck, keel,
+citadel, wing roots, and engines all meet—rather than a cloud of satellites. Each component is a
+real collision socket; when it is destroyed, that attached section of silhouette and hitbox
+disappears along with its hull point and capability.
+
+- **Crown Battery:** independent port and starboard auto-turrets. Each mount tracks its own nearby
+  contact and fires automatically at six light rounds per second, independent of the main cannon.
+- **Noon Lens:** gives the core gun piercing, 50% damage and size, and greater velocity and reach.
+- **Seraph Array:** two berths per wing, for four fighters total. Each sortie crosses the field in a
+  pincer and fires repeatedly at 2.55 rounds per second. A fighter destroyed in flight takes eight
+  seconds to fabricate; returning craft immediately reoccupy their berth.
+- **Solar Mantle:** one regenerating layer that catches a hit before the structure does, visible as
+  a close luminous shell around the composite hull.
+- **Halo Drive:** two engines, each worth +12.5% speed, 20% faster Tactical Jump range expansion,
+  and +15% maximum jump distance.
+- **Dawn Beacon:** nearby crewmates inside its visible 260px command perimeter gain 20% fire rate
+  and two extra seconds of post-hit immunity.
+
+The right-side hull feed becomes a dedicated damage-control board while flying the Last Light. The
+live model remains intact as a diagram: online systems glow yellow, while destroyed systems remain
+as dashed red ghosts in their actual location. The readout below tracks Paradox and the four Seraph
+berths—yellow aboard, amber on sortie, and pulsing red while rebuilding.
+
+The Last Light does not dash. Hold **Shift** to plot a **Tactical Jump** along the current movement
+direction; a small X marks the destination, which expands from one complete ship length to its full
+range over two seconds. Releasing Shift instantly translates the ship, grants a brief damage-
+immunity window, and begins a fixed two-second recovery before another jump can be plotted. Dash-cooldown refits—and each surviving Halo
+engine—make the plotted range expand faster, while dash-distance refits extend its maximum reach.
+
+Using an online system creates **Paradox**. The Noon Lens is especially unstable: every main-cannon
+shot made through it adds 8 Paradox instead of the bare core gun's 2.6. At maximum, a random physical component desynchronizes
+for four seconds: it stops contributing hull, collision, and capability, then returns intact.
+Paradox cools while the flagship eases off. **Second Sunrise** spends a charge to make every lost
+component functional as a translucent echo for seven seconds and suspend Paradox gain. Echoes add
+no structural hull; when dawn ends, the ship falls back to what genuinely survived.
+
+Combat heals and Starbase repairs rebuild the most recently destroyed component. **Locksight
+Array** is a special structural refit: it reduces the flagship core to one max hull and permanently
+disables one random subsystem instead of collapsing the entire composite to one HP. That system
+survives ordinary deaths and cannot be repaired at the Starbase; the next max-hull increase restores
+it before adding any core plating.
+
+The flagship spends **two shared crew lives** when destroyed. With two or more available it returns
+with every non-disabled subsystem restored. If exactly one life remains, it spends that last life and
+regenerates as a random half-built hull. A Reliquary rescue still returns only the core.
 
 #### The Scout
 
@@ -582,25 +648,61 @@ single health bar or damage number** — it changes *what you fight*:
 
 Everything else is identical: same bosses, same health, same damage, same drops.
 
-Under the **BRIEFING** tab is a **RESET PROGRESS** button — it wipes the callsign's medals,
+### Coopetition
+
+The host can switch **Crew Rules** from Standard to **Coopetition** in the lobby. Between
+sectors, pilots take turns in descending kill order (join order breaks an exact tie):
+
+- The whole crew sees one shared draft of **3 upgrades**, or **4 in a full four-pilot lobby**.
+  The kill leader chooses first, their card disappears, and the next pilot chooses from what
+  remains. A 30-second timeout safely takes the first remaining card for the active pilot.
+- Starbase shopping follows the same order. Everyone can inspect their shelf, services and
+  contract board, but only the active pilot can buy or sign. **END SHOPPING** passes the dock
+  to the next pilot; the crew departs after everybody has had a turn.
+
+The rule only changes these between-sector decisions. Combat, shared cores, shared lives,
+difficulty and permanent progress all work normally, and the host can return the next run to
+Standard rules from the lobby.
+
+Under the **BRIEFING** tab is a **RESET PROGRESS** button — it wipes this browser's medals,
 unlocks and ships back to a fresh account. It takes two clicks and only works from the title
 screen, so nobody can reset out from under a live crew. Handy for starting over alongside
 somebody new.
 
+### Throne Race
+
+The third lobby game type splits exactly **2 or 4 pilots** into two balanced crews: 1v1 or 2v2.
+Both crews launch on the same campaign seed, but each receives its own authoritative battle,
+enemy field, lives, scrap, drafts, contracts and Starbase. The opposing pilots never enter your
+combat snapshot; a dedicated flight panel reports their sector, lives, boss health and whether
+they are fighting, drafting or docked.
+
+The first crew to destroy the Emperor wins the match for its side and ends both runs. A wipe is
+instead a race penalty: that crew loses its unspent scrap and active contract, then relaunches at
+the first sector after its latest cleared boss checkpoint with three lives and its fitted upgrades
+intact. The rival simulation never pauses. Awards remain shared inside each race crew rather than
+crossing to the opponents, while medals earned before the finish are banked normally for both
+sides.
+
+Teams are assigned alternately by join order and shown in the lobby as **Crew A** and **Crew B**.
+Use **RUN IT BACK** for another race with the same teams, or **BACK TO CREW** to change ships,
+difficulty or game type.
+
 ### Awards
 
 A fourth tab on the title screen. Purely cosmetic — they unlock nothing, cost nothing and
-change no odds — and they are kept forever against your callsign. Locked ones show their
+change no odds — and they are kept with your browser profile. Locked ones show their
 requirement but hide their name.
 
-Nearly all of them are **earned by the whole crew at once**: the Covenant shares lives and scrap,
+Most of them are **earned by the whole crew at once**: the Covenant shares lives and scrap,
 so it shares credit. If your crewmate lands the killing blow on the Emperor, you both get it.
-The one exception is *Nothing Left to Buy*, which is about your own hangar shelf and cannot be
-earned on somebody else's back.
+Profile milestones are personal: *Nothing Left to Buy* and the awards for unlocking the
+Reliquary and The Last Light cannot be earned on somebody else's profile.
 
 Felling each of the four bosses; finishing on Hard; finishing beside at least one crewmate;
-three Starcoin positions in a run; twelve tips in a run; and owning every permanent unlock.
-**RESET PROGRESS** clears them along with everything else.
+three Starcoin positions in a run; twelve tips in a run; owning every permanent unlock; winning
+a Throne Race; and discovering both secret ships. **RESET PROGRESS** clears them along with
+everything else.
 
 ### The loadout
 
@@ -612,12 +714,12 @@ before each launch.
 | Unlock | Effect |
 | --- | --- |
 | Reserve Bay | +1 starting crew life |
-| Munitions Contract | +20% damage |
+| Munitions Contract | +25% damage and +15% bullet size |
 | Reinforced Frames | +2 starting hull |
 | Tuned Reactors | +15% move speed, −25% dash cooldown |
 | Field Requisition | Start the run with a free draft |
 | Trade Licence | +2 items on your Starbase shelf |
-| Veteran's Escort | Launch every run with a wingman already flying |
+| Veteran's Escort | A free wingman joins you before every boss |
 | Munitions Locker | +1 ability charge at the start of every run |
 | The Black Ledger | Sector-clear drafts offer **4** upgrades instead of 3, and +20% cores |
 
@@ -704,6 +806,15 @@ you never worked toward, which is rather the point of contraband.
 Drop audio files into **`music/`** — nothing is hardcoded, the server scans the folder at
 request time and the client asks for the list.
 
+To keep audio bandwidth off the game server, set **`SC_MUSIC_BASE_URL`** to the public URL of a
+bucket or CDN directory containing copies of those same files. For example, setting
+`SC_MUSIC_BASE_URL=https://cdn.example.com/starfall/music` makes the client request
+`https://cdn.example.com/starfall/music/Menu.mp3` instead of `/music/Menu.mp3`. Keep the local
+files in `music/` because their names are still used to build the playlist; the server will no
+longer deliver them during normal play. Leave the variable unset for local hosting. Use HTTPS in
+production, and configure the audio host for public browser access, byte-range requests, and a
+long cache lifetime.
+
 - A file named **`Menu.*`** is the lobby theme. It plays on the title screen, in the crew
   lobby, and again after a run ends.
 - Files named **`Starbase - ….*`** are the lounge tracks; one is picked at random each visit,
@@ -737,7 +848,7 @@ click is what starts the music.
 ## Architecture
 
 The server is **authoritative**: it owns all game state, simulates at a fixed 60 Hz and
-broadcasts JSON snapshots at 30 Hz (~2 KB each). Clients send only inputs.
+broadcasts JSON snapshots at 20 Hz (~2 KB each). Clients send only inputs.
 
 ```
 server/
@@ -755,10 +866,11 @@ public/
   client.js     netcode, input, snapshot interpolation, local prediction
   render.js     neon-vector canvas renderer — every sprite drawn in code
   audio.js      music crossfading and the synthesized sfx bank
+  protocol.js   wire flags, world geometry and HUD values shared with the server
 music/          your tracks; Menu.*, Starbase - *, Boss - <name>.*, and the rotation
 misc media/     artwork; anything named Starbase* backs the bar
 data/
-  profiles.json created on first run; medals and unlocks per callsign
+  profiles.json atomic local backup; the browser cookie is durable on ephemeral hosts
 ```
 
 **Adding a boss** means adding one object to `server/bosses.js` with a `step()` and optionally
@@ -833,13 +945,16 @@ proportional to how big it started — which turns bullet size from pure upside 
 | Calibre | Hulls | Full size to | Gone at |
 |---|---|---|---|
 | **Big** (1.5) | Lancer, Bulwark | 840px | 1335px |
-| **Medium** (1.0) | Scout, Weaver | 560px | 890px |
+| **Medium** (1.0) | Scout, Weaver, Last Light | 560px | 890px |
 | **Small** (0.72) | The Lads, Vanguard | 403px | 641px |
 
 The pilot band is 732px tall, so a big round crosses the whole arena and a small one does not.
 **Heavy Slugs** now buys reach as well as bulk; **Twin Feed** costs it. Damage is untouched all the
 way down — thinning costs you the hitbox and eventually the round, but never the hit itself, which
 would fight the Lancer's range-damage curve head-on.
+
+The Last Light's Crown turrets fire at 0.8 of its medium calibre and Seraph fighters at 0.9, so
+all three gun families remain visibly substantial even though the side batteries are range-gated.
 
 Two things fall out of the implementation. The radius is already `b.r`, which the client reads off
 the wire and the collision pass uses directly, so a thinning round narrows its own hitbox and
@@ -1063,14 +1178,13 @@ events. Both measurement traps cost me a wrong answer before the real one.
 
 ### If the link drops
 
-A dropped pilot **keeps their seat for three minutes**. Reconnect on the same callsign and you
+A dropped pilot **keeps their seat for three minutes**. Reconnect from the same browser and you
 are put back exactly where you were — hull, refits, charges, escorts, kills, score, the lot —
 rather than rejoining as a fresh pilot with nothing. Losing a forty-minute build to one flaky
 moment on the wifi is the worst thing that can happen in a co-op session, and holding the seat
 costs nothing. Pressing **LEAVE** deliberately gives the seat up; only a dropped link holds it.
-An empty room stays alive only while somebody still has a seat waiting in it.
+An empty room freezes while a seat is held and deletes itself when the three-minute window ends.
 
 ### Still on the list
 
-Nothing outstanding. The Starship rework is complete: the Vanguard carrier shipped with its
-fighter bay, its forcefield and Full Sortie.
+Nothing currently known to be outstanding.

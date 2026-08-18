@@ -294,6 +294,8 @@ await new Promise(r => setTimeout(r, 20));
 
 ok('hello was sent on connect', sent.some(m => m.t === 'hello'));
 ok('medal balance renders', String(el('#coreCount').textContent) === '7', el('#coreCount').textContent);
+ok('profile progress is mirrored to a persistent browser cookie',
+  /^sc_profile=/.test(String(document.cookie || '')) && /Max-Age=/.test(String(document.cookie || '')));
 ok('ships are priced in medals', el('#shipGrid').innerHTML.includes('★'));
 ok('hangar lists ships with lock state',
   el('#shipGrid').innerHTML.includes('SCOUT') && el('#shipGrid').innerHTML.includes('locked'));
@@ -352,7 +354,7 @@ const snap = (over = {}) => ({
     bm: [[500, 2, 0.3]],
     // one of every enemy kind, plus a boss and a decoy that mirrors it
     es: [
-      ...[0, 1, 2, 3, 4, 6, 7, 8, 9, 10].map((k, i) => ({
+      ...[0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12].map((k, i) => ({
         i: 20 + i, k, x: 120 + i * 100, y: 150, r: 18, h: 2, m: 3, f: i % 2,
         b: 0, sp: 0, st: i % 3 === 0 ? 1 : 0, sd: i % 2, bu: i % 3 === 0 ? 1 : 0,
         au: k === 7 || k === 8 ? 170 : 0,

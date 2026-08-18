@@ -199,7 +199,7 @@ const BOSS_TITLES = {
 // These are all rate-limited anyway, so they cannot run away with the mix.
 const PRIORITY = new Set(['dash', 'hurt', 'shieldhit', 'freeze', 'aegis', 'weave', 'ability',
   'field', 'sortie', 'fighterdown', 'arcbreak', 'starfall', 'rift',
-  'exhume', 'hulldrop', 'shrine', 'shatter']);
+  'exhume', 'hulldrop', 'shrine', 'requiemcharge']);
 
 // minimum milliseconds between repeats of the same sound
 const RATE_LIMIT = {
@@ -306,11 +306,11 @@ const SOUNDS = {
   nochoir: (s, v) => {
     s.tone({ f0: 210, f1: 150, type: 'square', dur: 0.09, gain: 0.05 * v });
   },
-  // Cashing the shrine in early: it comes apart and three things get up.
-  shatter: (s, v) => {
-    s.noise({ dur: 0.30, gain: 0.19 * v, f0: 2600, f1: 200, type: 'lowpass' });
-    s.tone({ f0: 340, f1: 90, type: 'sawtooth', dur: 0.30, gain: 0.14 * v });
-    s.tone({ f0: 180, f1: 420, type: 'square', dur: 0.16, gain: 0.09 * v, delay: 0.10 });
+  // A full Choir collapsing inward and resolving as a fresh Requiem charge.
+  requiemcharge: (s, v) => {
+    s.tone({ f0: 110, f1: 760, type: 'sawtooth', dur: 0.55, gain: 0.13 * v });
+    s.tone({ f0: 330, f1: 1320, type: 'sine', dur: 0.48, gain: 0.10 * v, delay: 0.08 });
+    s.noise({ dur: 0.38, gain: 0.10 * v, f0: 280, f1: 3200, type: 'bandpass', q: 0.8 });
   },
   shrineoff: (s, v) => {
     s.tone({ f0: 220, f1: 60, type: 'triangle', dur: 0.40, gain: 0.07 * v });
@@ -846,7 +846,11 @@ export class AudioDirector {
         case 'exhume': this.play('exhume', 1); break;
         case 'shrine': this.play('shrine', 1); break;
         case 'nochoir': if (own) this.play('nochoir', 0.7); break;
-        case 'shatter': this.play('shatter', 1); break;
+        case 'requiemcharge': if (own) this.play('requiemcharge', 1); break;
+        case 'partdown': this.play('arcbreak', own ? 1 : 0.5); break;
+        case 'desync': this.play('phase', own ? 0.9 : 0.45); break;
+        case 'sunrise': this.play('ability', own ? 1 : 0.55); break;
+        case 'sunset': this.play('phase', own ? 0.7 : 0.35); break;
         case 'shrineoff': if (own) this.play('shrineoff', 0.6); break;
         case 'amalgam': this.play('amalgam', own ? 0.7 : 0.35); break;
         case 'spent': if (own) this.play('spent', 0.25); break;

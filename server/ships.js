@@ -1,4 +1,5 @@
 import { WORLD_W, WORLD_H } from './constants.js';
+import { HUD_MECHANICS, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from '../public/protocol.js';
 
 // Ship classes and the medal economy.
 // Medals are earned one per boss felled and spent between runs; cores are
@@ -32,12 +33,17 @@ export const ABILITIES = {
   requiem: {
     id: 'requiem', name: 'Requiem',
     desc: 'Plants a shrine that drags every core in reach into the crew\'s bank, and throws a ' +
-      'kamikaze amalgam for every three it swallows. Pressing again breaks it open for three at ' +
-      'once — that costs Choir rather than a charge',
+      'kamikaze amalgam for every four it swallows. While it stands, tap again to raise one ' +
+      'amalgam at your hull, or hold to turn a full Choir into a Requiem charge',
   },
   sortie: {
     id: 'sortie', name: 'Full Sortie',
     desc: 'Scrambles the whole bay at once, and puts a fresh escort on every crewmate\'s wing',
+  },
+  sunrise: {
+    id: 'sunrise', name: 'Second Sunrise',
+    desc: 'For 7 seconds every lost subsystem returns as a functional echo. Echoes add no hull, ' +
+      'Paradox cannot rise, and the flagship falls back to its surviving frame when dawn ends',
   },
 };
 
@@ -154,7 +160,7 @@ export const SHIPS = [
   },
   {
     id: 'reliquary', name: 'RELIQUARY', unlockCost: 0, ability: 'requiem',
-    secret: true,
+    secret: true, secretCover: 'vanguard', secretColor: 'purple',
     blurb: 'Two hull, a poor gun, and no interest in either. She is paid in scrap and she ' +
       'spends it on the dead: walls of reanimated wreckage, and crewmates hauled back out ' +
       'of their own.',
@@ -163,15 +169,49 @@ export const SHIPS = [
       dashCd: 2.4, bulletSize: SHOT_MED, reliquary: true,
     },
   },
+  {
+    id: 'lastlight', name: 'THE LAST LIGHT', unlockCost: 0, ability: 'sunrise',
+    secret: true, secretCover: 'scout', secretColor: 'yellow',
+    blurb: 'The skeleton of a flagship, wearing tomorrow one subsystem at a time. Magnificent at ' +
+      'full noon; a slow, fragile and embarrassingly ordinary gun when the light goes out.',
+    base: {
+      // Nine one-hull subsystems surround a one-hull core. The simulation
+      // removes those nine points with the pieces that supplied them.
+      maxHp: 10, speed: 190, fireRate: 1.5, damage: 1.65, bulletSpeed: 720, shots: 1,
+      dashCd: 2.0, bulletSize: SHOT_MED, hitR: 10, lastLight: true,
+    },
+  },
 ];
+
+// --- The Last Light -------------------------------------------------------
+// Positions are authoritative collision sockets as well as the renderer's
+// composite layout. A complete Last Light spans 120px, making it comfortably
+// the fleet's largest player silhouette; losing a component removes its circle
+// from collision along with the capability it carried.
+export const LAST_LIGHT = {
+  color: '#efff32', coreR: LAST_LIGHT_CORE_R,
+  parts: LAST_LIGHT_PARTS,
+  lensDamage: 1.5, lensSize: 1.5, lensSpeed: 1.35, lensRange: 1.35,
+  turretRange: 330, turretRate: 6.0, turretDamage: 0.16, turretSize: 0.80,
+  engineSpeed: 0.125, engineDash: 0.20, engineDashDist: 0.15,
+  jumpMin: 120, jumpMax: 560, jumpCharge: 2, jumpCooldown: 2, jumpIframes: 30,
+  beaconRadius: HUD_MECHANICS.lastLightBeaconRadius, beaconRate: 0.20, beaconGrace: 2,
+  mantleShield: 1,
+  paradoxMax: 100, paradoxCool: 13, paradoxReset: 50, desyncTime: 4,
+  paradoxGun: 2.6, paradoxLensGun: 8, paradoxTurret: 0.55, paradoxWing: 6, paradoxDash: 7,
+  paradoxMantle: 8, paradoxBeacon: 4,
+  sunriseTime: 7, sunriseEnd: 60,
+  seraphBay: 2, seraphRebuild: 8, seraphRange: 460,
+  seraphSpeed: 390, seraphTurnY: 105, seraphRate: 2.55, seraphDamage: 0.336, seraphSize: 0.90,
+};
 
 // The Lads fly a V of individual craft. These describe that formation, and the
 // client mirrors them in render.js — a test keeps the two in step, because the
 // hitbox and the muzzle positions have to agree with what is drawn.
 export const SQUAD = {
-  stepX: 17,        // how far out each rank sits
-  stepY: 13,        // and how far back
-  shipW: 14,        // one lad, wingtip to wingtip
+  stepX: HUD_MECHANICS.squadStepX, // how far out each rank sits
+  stepY: HUD_MECHANICS.squadStepY, // and how far back
+  shipW: HUD_MECHANICS.squadShipW, // one lad, wingtip to wingtip
   buffer: 3,        // the air they leave between them
   // Every lad in the air is worth one full share of fire — and every lad the
   // wing has *lost* is worth whatever the pilot's **Moxie** is currently worth.
@@ -186,8 +226,8 @@ export const SQUAD = {
   // dead lads count for nothing with it. A lone survivor who has stopped
   // fighting is a fifth of a wing and no more. That is the punishment the meter
   // exists to hand out, and softening it would just be a smaller flat bonus.
-  moxieMin: 0,
-  moxieMax: 0.80,
+  moxieMin: HUD_MECHANICS.moxieMin,
+  moxieMax: HUD_MECHANICS.moxieMax,
   moxieKill: 0.32,      // one kill fills the meter to roughly 40%
   moxieHit: 0.03,
   moxieBossHit: 0.06,
@@ -239,10 +279,10 @@ export function squadSlot(i) {
 export const RAIL = {
   // range: 1.0 at the muzzle, climbing to 1 + rangeBonus a full field away
   rangeBonus: 0.75,
-  rangeSpan: WORLD_H * 0.82,   // a shot from the back rank of your own half
+  rangeSpan: HUD_MECHANICS.railSpan,
   // streak: every round that lands is worth this much more, up to streakMax
-  streakStep: 0.20,
-  streakMax: 1.00,
+  streakStep: HUD_MECHANICS.railStep,
+  streakMax: HUD_MECHANICS.railMax,
   // the cost of shooting: you plant to fire, and you cannot do both
   fireSlow: 0.60,
   // dashing is a decision, not a shot — it stays at full speed
@@ -279,11 +319,11 @@ export function railStreakCap() {
 // Deliberately no invulnerability window: six rounds arriving together take six
 // off the panel they land on. A tank that flinches is not a tank.
 export const ARC = {
-  panels: 3,
-  spread: Math.PI * 0.86,      // ~155 degrees of cover across the front
-  facing: -Math.PI / 2,        // straight up the screen
-  rMin: 54,                    // reach of a panel on its last legs
-  rMax: 116,                   // and of a fresh one
+  panels: HUD_MECHANICS.arcPanels,
+  spread: HUD_MECHANICS.arcSpread,
+  facing: HUD_MECHANICS.arcFacing,
+  rMin: HUD_MECHANICS.arcRMin,
+  rMax: HUD_MECHANICS.arcRMax,
   regenStep: 0.10,             // of a panel's maximum...
   regenEvery: 5,               // ...every this many seconds, and only while stowed
   redeploy: 0.60,              // a broken panel stays down until it reaches this
@@ -378,7 +418,7 @@ export function loomScale(n) {
 // round. A Bulwark stops shots at a wall; this makes a whole screen readable.
 export const SNARE = {
   time: 7,            // seconds the field lasts
-  r: 210,             // and how far it reaches
+  r: HUD_MECHANICS.snareRadius,
   slow: 0.28,         // what an enemy round's speed is dragged down to
 };
 
@@ -400,12 +440,14 @@ export const CHOIR = {
   // one and twelve by sector twenty — the meter would have got *more* generous
   // exactly where it was supposed to bite. As a share, purchasing power holds
   // steady and all that changes is how long filling it takes.
-  golem: 0.30,        // of the meter, to raise one
-  revive: 0.48,       // and to pull a crewmate out of their hull
-  shatter: 0.45,      // and to break a shrine open for what is inside it
-  still: 1.5,         // seconds motionless before she starts raising
+  golem: HUD_MECHANICS.choirGolem,
+  revive: HUD_MECHANICS.choirRevive,
+  amalgam: HUD_MECHANICS.choirAmalgam,
+  still: HUD_MECHANICS.choirStill,
+  requiem: HUD_MECHANICS.choirRequiem,
+  channelSlow: HUD_MECHANICS.choirChannelSlow,
   stillSpeed: 30,     // and what counts as motionless, in px/s
-  golems: 3,          // how many she can hold at once
+  golems: HUD_MECHANICS.choirGolems,
   golemHp: 3,
   golemRate: 0.55,    // shots a second — they are slow, heavy things
   golemDmg: 0.75,     // and they hit for this share of her own gun
@@ -427,25 +469,22 @@ export function golemCost(level) { return choirMax(level) * CHOIR.golem; }
 /** And what a rescue costs. */
 export function reviveCost(level) { return choirMax(level) * CHOIR.revive; }
 
-/** And what breaking a shrine open costs. */
-export function shatterCost(level) { return choirMax(level) * CHOIR.shatter; }
+/** What one on-demand amalgam costs while a shrine is standing. */
+export function amalgamCost(level) { return choirMax(level) * CHOIR.amalgam; }
 
 // --- her shrine -------------------------------------------------------------
 // Placed, not fired. It drags every core on the field into the bank, and pays
 // the crew back in bodies for every few it swallows.
 export const SHRINE = {
-  r: 300,             // how far it reaches for scrap, before Salvage Magnet
+  r: HUD_MECHANICS.shrineRadius,
   pull: 420,          // and how fast it drags it in
-  // Placing it costs a charge and nothing else, so it is always worth doing.
-  // *Breaking* it is where the Choir goes: a standing shrine is income, and a
-  // shattered one is three bodies right now — and if the meter is short, the
-  // shrine simply stays up rather than the press being wasted.
+  // Placing it costs a charge and nothing else. Once it stands, the Reliquary
+  // may spend Choir to raise one amalgam at her own hull without destroying it.
   life: 60,           // seconds it stands — long enough to be a place, not a burst
-  shatter: 3,         // amalgams thrown by breaking it early
   // Counted in *cores*, not in the scrap they are worth. A single pickup from
   // a decent enemy is worth eight or ten on its own, so counting value threw a
   // body for almost every core that went in.
-  perAmalgam: 3,      // cores swallowed per kamikaze thrown
+  perAmalgam: 4,      // cores swallowed per kamikaze thrown
   amalgamHp: 2,
   amalgamSpeed: 300,
   amalgamBlast: 96,
@@ -534,12 +573,12 @@ export const LOADOUT_SLOTS = 2;
 
 export const META_UPGRADES = [
   { id: 'm_life', name: 'Reserve Bay', desc: '+1 starting crew life', cost: 2 },
-  { id: 'm_dmg', name: 'Munitions Contract', desc: '+20% damage for the whole run', cost: 3 },
+  { id: 'm_dmg', name: 'Munitions Contract', desc: '+25% damage and +15% bullet size for the whole run', cost: 3 },
   { id: 'm_hp', name: 'Reinforced Frames', desc: '+2 starting hull', cost: 3 },
   { id: 'm_speed', name: 'Tuned Reactors', desc: '+15% move speed and −25% dash cooldown', cost: 2 },
   { id: 'm_start', name: 'Field Requisition', desc: 'Start each run with a free upgrade draft', cost: 3 },
   { id: 'm_stock', name: 'Trade Licence', desc: '+2 items on every Starbase shelf', cost: 3 },
-  { id: 'm_wing', name: "Veteran's Escort", desc: 'Launch every run with a wingman already on your wing', cost: 3 },
+  { id: 'm_wing', name: "Veteran's Escort", desc: 'A free wingman joins you before every boss', cost: 3 },
   { id: 'm_charge', name: 'Munitions Locker', desc: '+1 ability charge at the start of every run', cost: 2 },
   { id: 'm_risk', name: 'The Black Ledger', desc: 'Sector-clear drafts offer 4 upgrades, and +20% cores earned', cost: 4 },
 ];
@@ -576,9 +615,9 @@ export function baseStats(shipId, meta = {}) {
     maxHp: (b.maxHp ?? 3) + on('m_hp') * 2,
     speed: (b.speed ?? 300) * (1 + 0.15 * on('m_speed')),
     fireRate: b.fireRate ?? 5,
-    damage: (b.damage ?? 1) * (1 + 0.2 * on('m_dmg')),
+    damage: (b.damage ?? 1) * (1 + 0.25 * on('m_dmg')),
     bulletSpeed: b.bulletSpeed ?? 900,
-    bulletSize: b.bulletSize ?? 1,
+    bulletSize: (b.bulletSize ?? 1) * (1 + 0.15 * on('m_dmg')),
     shots: b.shots ?? 1,
     splitStacks: 0,
     pierce: b.pierce ?? 0,
@@ -630,6 +669,8 @@ export function baseStats(shipId, meta = {}) {
     hitR: b.hitR ?? 13,
     // a reliquary hull: paid in scrap, spends it on the dead — see CHOIR
     reliquary: !!b.reliquary,
+    // a composite flagship whose physical sockets are also its hull points
+    lastLight: !!b.lastLight,
     // carrier
     carrier: !!b.carrier,
     bay: b.bay ?? 0,

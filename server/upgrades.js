@@ -135,7 +135,7 @@ export const UPGRADES = [
   // --- contraband: run-defining, and earned rather than rolled ----------
   { id: 'locksight', name: 'Locksight Array', rarity: 'contraband', risk: true,
     requires: { homing: 2 },
-    desc: 'Bullets hunt relentlessly — but your hull is fixed at 1',
+    desc: 'Bullets hunt relentlessly — but your hull is fixed at 1. The Last Light instead loses all core plating and permanently disables one subsystem',
     apply: p => { p.stats.homing = Math.max(p.stats.homing, 0.75); p.stats.maxHp = 1; p.hp = 1; }, max: 1 },
   { id: 'phantom', name: 'Phantom Protocol', rarity: 'contraband', risk: true,
     requires: { iframe: 2 },
@@ -217,10 +217,11 @@ export function meetsRequirements(u, player) {
  * Draw `n` distinct upgrade offers for a player, respecting caps and
  * prerequisites. Pass `{ rarity: 'rare' }` to stock a contract payout.
  */
-export function rollOffers(player, n = 3, rng = Math.random, { rarity, contraband = 0 } = {}) {
-  const taken = player.upgradeCounts || {};
-  const capOk = u => !u.max || (taken[u.id] || 0) < u.max;
-  const available = UPGRADES.filter(u => capOk(u) && meetsRequirements(u, player));
+export function rollOffers(player, n = 3, rng = Math.random,
+  { rarity, contraband = 0, players = [player] } = {}) {
+  const capOk = (u, p) => !u.max || ((p.upgradeCounts || {})[u.id] || 0) < u.max;
+  const available = UPGRADES.filter(u =>
+    players.every(p => capOk(u, p) && meetsRequirements(u, p)));
 
   // A requisition stocks its tier or better — unless there isn't enough of it.
   // `true` is accepted as a legacy spelling of 'rare': an unrecognised value
@@ -238,7 +239,7 @@ export function rollOffers(player, n = 3, rng = Math.random, { rarity, contraban
   // not built toward — every contraband upgrade is gated behind a build path,
   // and without this waiver a requisition could never show one at all.
   const blackMarket = contraband > 0
-    ? UPGRADES.filter(u => u.rarity === 'contraband' && capOk(u))
+    ? UPGRADES.filter(u => u.rarity === 'contraband' && players.every(p => capOk(u, p)))
     : [];
 
   const weights = rarityWeights(player.stats?.luck || 0);

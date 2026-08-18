@@ -27,7 +27,8 @@ import {
   ABILITIES, abilityFor, MAX_CHARGES, hullDps, isCarrier, FIGHTER, SQUAD, squadRadius, squadRate,
   RAIL, railScale, railStreakCap, ARC, arcPanelMax, arcPanelAt, arcReach, RIFT, riftExit,
   LOOM, SNARE, loomScale, SHOT, shotRange, shotRadius,
-  CHOIR, SHRINE, choirMax, golemCost, reviveCost, shatterCost,
+  CHOIR, SHRINE, choirMax, golemCost, reviveCost, amalgamCost,
+  LAST_LIGHT,
 } from '../server/ships.js';
 import { BOSSES, AEGIS_DOWN, ATK, STARFALL_EVERY, STARFALL_TELL } from '../server/bosses.js';
 import {
@@ -207,11 +208,10 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
       baseStats(b.id).maxHp >= baseStats(a.id).maxHp && dps(b.id) > dps(a.id) &&
       baseStats(b.id).speed >= baseStats(a.id).speed)),
     OPEN.map(s => `${s.name} ${dps(s.id).toFixed(1)}dps/${baseStats(s.id).maxHp}hp`).join(', '));
-  ok('and the secret hull is deliberately off that curve', (() => {
-    const secret = SHIPS.filter(s => s.secret);
-    return secret.length === 1 &&
-      secret.every(s => dps(s.id) < Math.min(...OPEN.map(o => dps(o.id))) &&
-        baseStats(s.id).maxHp < Math.min(...OPEN.map(o => baseStats(o.id).maxHp)));
+  ok('and the Reliquary is deliberately off that curve', (() => {
+    const secret = SHIPS.find(s => s.id === 'reliquary');
+    return secret?.secret && dps(secret.id) < Math.min(...OPEN.map(o => dps(o.id))) &&
+      baseStats(secret.id).maxHp < Math.min(...OPEN.map(o => baseStats(o.id).maxHp));
   })(), 'paid in bodies, not bullets');
 
   // apply every upgrade to a fresh pilot — nothing should NaN out
@@ -556,6 +556,8 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
   ok('Warders appear in the back rows', seen.has(ENEMY_KIND.WARDER));
   ok('Cantors appear in the back rows', seen.has(ENEMY_KIND.CANTOR));
   ok('Bastion artillery shows up in later sectors', seen.has(ENEMY_KIND.BASTION));
+  ok('Splitters join the early formation roster', seen.has(ENEMY_KIND.SPLITTER));
+  ok('Mine Layers join the late ranged roster', seen.has(ENEMY_KIND.MINE_LAYER));
 
   // --- the rank and file thin out with depth ------------------------------
   const lowTierShare = sector => {
@@ -568,7 +570,8 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
       gg.spawnLevel(sector);
       for (const e of gg.enemies) {
         all++;
-        if (e.kind === ENEMY_KIND.GRUNT || e.kind === ENEMY_KIND.WEAVER) low++;
+        if (e.kind === ENEMY_KIND.GRUNT || e.kind === ENEMY_KIND.WEAVER ||
+            e.kind === ENEMY_KIND.SPLITTER) low++;
       }
     }
     return low / all;
@@ -603,14 +606,124 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
   const first = k => earliest[k] ?? 99;
   ok('sector 1 is grunts and weavers, nothing heavier',
     first(ENEMY_KIND.TANK) >= 5 && first(ENEMY_KIND.ELITE) >= 10 &&
-    first(ENEMY_KIND.BASTION) >= 11 && first(ENEMY_KIND.WARDER) >= 6,
+    first(ENEMY_KIND.BASTION) >= 11 && first(ENEMY_KIND.WARDER) >= 6 &&
+    first(ENEMY_KIND.SPLITTER) === 3 && first(ENEMY_KIND.MINE_LAYER) === 18,
     `tank ${first(ENEMY_KIND.TANK)}, elite ${first(ENEMY_KIND.ELITE)}, bastion ${first(ENEMY_KIND.BASTION)}, support ${Math.min(first(ENEMY_KIND.WARDER), first(ENEMY_KIND.CANTOR))}`);
+  ok('Splitters first appear in sector 3', first(ENEMY_KIND.SPLITTER) === 3);
+  ok('Mine Layers hold off until sector 18', first(ENEMY_KIND.MINE_LAYER) === 18);
   ok('supports hold off until the run has settled',
     Math.min(first(ENEMY_KIND.WARDER), first(ENEMY_KIND.CANTOR)) >= 6);
   ok('elites are a late-run threat, not a mid-run one', first(ENEMY_KIND.ELITE) >= 10);
   ok('but every archetype does eventually arrive',
-    [ENEMY_KIND.TANK, ENEMY_KIND.ELITE, ENEMY_KIND.BASTION, ENEMY_KIND.WARDER, ENEMY_KIND.CANTOR]
+    [ENEMY_KIND.TANK, ENEMY_KIND.ELITE, ENEMY_KIND.BASTION, ENEMY_KIND.WARDER,
+      ENEMY_KIND.CANTOR, ENEMY_KIND.SPLITTER, ENEMY_KIND.MINE_LAYER]
       .every(k => first(k) <= 20));
+
+  {
+    const gg = makeGame(1);
+    gg.startRun();
+    gg.enemies.length = 0;
+    gg.spawnFormationEnemy(ENEMY_KIND.SPLITTER, 1, 1, 3, 1, 1, 0);
+    const splitter = gg.enemies[0];
+    gg.killEnemy(splitter, gg.players.get(1));
+    const children = gg.enemies.filter(e => e.kind === ENEMY_KIND.MINION);
+    ok('destroying a Splitter releases exactly two weak Minions',
+      children.length === 2 && children.every(e => e.hp === 1 && e.state === 'diving'));
+    ok('Splitter children cannot print additional salvage',
+      children.every(e => e.barren && e.cores === 0));
+  }
+
+  {
+    const gg = makeGame(1);
+    gg.startRun();
+    gg.level = 18;
+    gg.enemies.length = 0;
+    gg.ebullets.length = 0;
+    gg.spawnFormationEnemy(ENEMY_KIND.MINE_LAYER, 1, 0, 3, 1, 1, 0);
+    const layer = gg.enemies[0];
+    layer.state = 'formation'; layer.x = layer.sx; layer.y = layer.sy; layer.fireT = 0;
+    gg.stepEnemies(DT);
+    const mine = gg.ebullets.find(b => b.k === BULLET_KIND.MINE);
+    ok('a Mine Layer fires the existing drifting mine projectile',
+      !!mine && mine.fuse > 0 && gg.events.some(e => e.t === 'mine'));
+    ok('Mine Layer mines persist as obstacles much longer than before',
+      mine.fuse >= 10 && mine.life >= mine.fuse + 3.9);
+    const second = gg.spawnEnemyBullet(layer.x, layer.y, Math.PI / 2, 100,
+      BULLET_KIND.MINE, { fuse: 10, target: gg.players.get(1).id, source: layer.id });
+    layer.fireT = 0;
+    gg.stepEnemies(DT);
+    ok('one Mine Layer can never maintain more than two mines',
+      gg.ebullets.filter(b => b.k === BULLET_KIND.MINE && b.source === layer.id).length === 2);
+    gg.ebullets.splice(gg.ebullets.indexOf(second), 1);
+    layer.fireT = 0;
+    gg.stepEnemies(DT);
+    ok('a Mine Layer replaces an expired mine when a slot opens',
+      gg.ebullets.filter(b => b.k === BULLET_KIND.MINE && b.source === layer.id).length === 2);
+    mine.fuse = 0;
+    gg.stepBullets(DT);
+    ok('its mine reuses the ten-round Vizier detonation',
+      gg.ebullets.filter(b => b.k === BULLET_KIND.NORMAL).length === 10 &&
+      gg.events.some(e => e.t === 'minepop'));
+    ok('Mine Layers stay ranged instead of joining the dive scheduler',
+      ARCHETYPES[ENEMY_KIND.MINE_LAYER].dive === 0);
+    ok('Mine Layers fire more slowly than their original cadence',
+      ARCHETYPES[ENEMY_KIND.MINE_LAYER].fire < 0.5);
+  }
+
+  {
+    const gg = makeGame(1);
+    gg.startRun();
+    gg.ebullets.length = 0;
+    const p = gg.players.get(1);
+    const far = gg.spawnEnemyBullet(p.x, p.y - 600, 0, 0, BULLET_KIND.MINE,
+      { target: p.id, fuse: 7 });
+    const near = gg.spawnEnemyBullet(p.x, p.y - 300, 0, 0, BULLET_KIND.MINE,
+      { target: p.id, fuse: 7 });
+    gg.stepBullets(0.1);
+    const farSpeed = Math.hypot(far.vx, far.vy);
+    const nearSpeed = Math.hypot(near.vx, near.vy);
+    ok('mine guidance accelerates toward its chosen pilot', far.vy > 0 && farSpeed > 0);
+    ok('mine acceleration falls away as it approaches the pilot',
+      farSpeed > nearSpeed, `${farSpeed.toFixed(1)} far vs ${nearSpeed.toFixed(1)} near`);
+    ok('a mine fixes itself in place once braking wins near its target',
+      near.anchored && near.vx === 0 && near.vy === 0);
+
+    gg.ebullets.length = 0;
+    const dx = p.x - 200, dy = 120;
+    const approachMine = gg.spawnEnemyBullet(dx, dy,
+      Math.atan2(p.y - dy, p.x - dx), 140, BULLET_KIND.MINE,
+      { target: p.id, fuse: 20 });
+    for (let i = 0; i < 60 * 8 && !approachMine.anchored; i++) gg.stepBullets(DT);
+    const parkedAt = Math.hypot(approachMine.x - p.x, approachMine.y - p.y);
+    ok('a launched mine approaches and parks near the pilot rather than crossing through',
+      approachMine.anchored && parkedAt >= 80 && parkedAt <= 240,
+      `${parkedAt.toFixed(0)}px standoff`);
+
+    gg.ebullets.length = 0;
+    p.out = true;
+    const young = gg.spawnEnemyBullet(500, 300, 0, 100, BULLET_KIND.MINE, { fuse: 7 });
+    const old = gg.spawnEnemyBullet(500, 400, 0, 100, BULLET_KIND.MINE, { fuse: 7 });
+    old.mineAge = 6;
+    const stopped = gg.spawnEnemyBullet(500, 500, 0, 1, BULLET_KIND.MINE, { fuse: 7 });
+    stopped.mineAge = 100;
+    gg.stepBullets(0.1);
+    ok('mine deceleration strengthens over time',
+      Math.hypot(old.vx, old.vy) < Math.hypot(young.vx, young.vy));
+    ok('mine braking clamps at zero instead of reversing it',
+      stopped.vx === 0 && stopped.vy === 0 && stopped.anchored);
+    ok('default mines now live long enough to become persistent obstacles',
+      young.fuse > 6 && young.life > 10);
+  }
+
+  ok('generated Mine Layers occupy only the back row', (() => {
+    for (let seed = 0; seed < 50; seed++) {
+      const gg = new Game({ seed: seed * 197 + 3 });
+      gg.addPlayer(1, 'A', 'scout', {}, 0);
+      gg.startRun(); gg.level = 18; gg.ambush = false; gg.spawnLevel(18);
+      if (gg.enemies.some(e => e.kind === ENEMY_KIND.MINE_LAYER && e.slotRow !== 0)) return false;
+    }
+    return true;
+  })());
 
   const g2 = makeGame(1);
   g2.startRun();
@@ -785,6 +898,61 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
 
 // --- 6c. the starbase ------------------------------------------------------
 {
+  const g = makeGame(3);
+  g.coopetition = true;
+  g.players.get(1).kills = 2;
+  g.players.get(2).kills = 9;
+  g.players.get(3).kills = 5;
+  g.beginDraft('COOPETITION TEST');
+
+  ok('coopetition drafts run in descending kill order',
+    g.draftOrder.join(',') === '2,3,1', g.draftOrder.join(','));
+  const original = g.sharedOffers.map(o => o.id);
+  ok('every pilot sees the same three draft choices',
+    original.length === 3 && [...g.players.values()].every(p =>
+      p.offers.map(o => o.id).join(',') === original.join(',')));
+  ok('a pilot cannot pick out of turn', g.choose(1, original[0]) === false);
+  ok('the kill leader gets first choice', g.choose(2, original[0]) === true);
+  ok('the chosen refit disappears for the remaining pilots',
+    g.draftOrder[0] === 3 && !g.players.get(3).offers.some(o => o.id === original[0]));
+  ok('nobody else can select an already claimed refit', g.choose(3, original[0]) === false);
+  g.choose(3, g.players.get(3).offers[0].id);
+  g.choose(1, g.players.get(1).offers[0].id);
+  ok('a shared draft gives every pilot a unique refit',
+    new Set([...g.players.values()].map(p => p.picked)).size === 3 && g.draftOrder.length === 0);
+
+  const full = makeGame(4);
+  full.coopetition = true;
+  full.beginDraft();
+  ok('a full lobby shares four draft choices', full.sharedOffers.length === 4);
+
+  const timed = makeGame(3);
+  timed.coopetition = true;
+  timed.beginDraft();
+  const first = timed.draftOrder[0];
+  timed.phaseTimer = 0;
+  timed.step(DT);
+  ok('a draft timeout only auto-picks for the current pilot',
+    timed.players.get(first).picked && timed.phase === PHASE.DRAFT && timed.draftOrder.length === 2);
+
+  const dropped = makeGame(3);
+  dropped.coopetition = true;
+  dropped.beginDraft();
+  const droppedId = dropped.draftOrder[0];
+  const seat = dropped.players.get(droppedId);
+  dropped.phaseTimer = 2;
+  dropped.removePlayer(droppedId);
+  ok('a dropped chooser gives the next pilot a fresh timer',
+    dropped.draftOrder.length === 2 && dropped.phaseTimer === 30);
+  seat.id = 99;
+  dropped.players.set(99, seat);
+  dropped.restorePlayerTurn(99);
+  ok('a reconnecting pilot keeps an unfinished draft turn',
+    dropped.draftOrder.at(-1) === 99 && seat.offers === dropped.sharedOffers);
+}
+
+// --- 6c. the starbase ------------------------------------------------------
+{
   const g = makeGame(2);
   jumpTo(g, 5);
   forceClear(g);
@@ -840,6 +1008,39 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
   ok('everyone readying up cuts the timer short', g.phaseTimer <= 1.0);
   g.phaseTimer = 0; g.step(DT);
   ok('undocking moves the run on to the next sector', g.level === lvl + 1);
+}
+
+{
+  const g = makeGame(3);
+  g.coopetition = true;
+  g.players.get(1).kills = 2;
+  g.players.get(2).kills = 9;
+  g.players.get(3).kills = 5;
+  g.cores = 100000;
+  g.beginStarbase();
+
+  ok('coopetition Starbase turns use the same kill order',
+    g.sbOrder.join(',') === '2,3,1', g.sbOrder.join(','));
+  ok('waiting pilots can see the shop but it is locked',
+    g.starbaseState(g.players.get(1)).stock.length > 0 &&
+    g.starbaseState(g.players.get(1)).locked === true &&
+    g.starbaseState(g.players.get(2)).locked === false);
+  const waitingStock = g.players.get(1).sbStock[0];
+  ok('waiting pilots cannot buy upgrades or services',
+    g.buy(1, `up:${waitingStock.id}`) === false && g.buy(1, 'svc:tip') === false);
+  const contract = g.contractOffers[0];
+  ok('waiting pilots cannot claim a contract', g.acceptContract(1, contract.id) === false);
+  const leaderStock = g.players.get(2).sbStock[0];
+  ok('the active pilot can shop and claim a contract',
+    g.buy(2, `up:${leaderStock.id}`) === true && g.acceptContract(2, contract.id) === true);
+  g.setStarbaseReady(1, true);
+  ok('a waiting pilot cannot skip the active turn', g.sbOrder.join(',') === '2,3,1');
+  g.setStarbaseReady(2, true);
+  ok('ending shopping passes the Starbase to the next pilot', g.sbOrder.join(',') === '3,1');
+  g.setStarbaseReady(3, true);
+  g.setStarbaseReady(1, true);
+  ok('the run undocks after every sequential Starbase turn',
+    g.sbOrder.length === 0 && g.sbCountdown && g.phaseTimer <= 1);
 }
 
 // --- 6d. the medal economy -------------------------------------------------
@@ -1442,12 +1643,25 @@ function rollOffersHas(player, risky) {
     META_UPGRADES.every(u => u.max === undefined), META_UPGRADES.map(u => u.id).join(', '));
   ok('the hangar holds nine unlocks — a clean 3x3',
     META_UPGRADES.length === 9, `${META_UPGRADES.length} unlocks`);
-  ok("Veteran's Escort launches you with a wingman already flying",
+  ok("Veteran's Escort saves its reinforcement for a boss",
     (() => {
       const g = makeGame(1);
-      g.players.get(1).meta = loadoutFlags(['m_wing']);
+      const p = g.players.get(1);
+      p.meta = loadoutFlags(['m_wing']);
       g.startRun();
-      return g.players.get(1).wing.length === 1;
+      return p.wing.length === 0;
+    })());
+  ok("Veteran's Escort grants a free wingman before every boss",
+    (() => {
+      const g = makeGame(1);
+      const p = g.players.get(1);
+      p.meta = loadoutFlags(['m_wing']);
+      g.startRun();
+      g.level = 4; g.beginLevel();
+      if (p.wing.length !== 1 || !p.wing[0].free) return false;
+      p.wing.length = 0;
+      g.level = 9; g.beginLevel();
+      return p.wing.length === 1 && p.wing[0].free;
     })());
   ok('without it you launch alone',
     (() => { const g = makeGame(1); g.startRun(); return g.players.get(1).wing.length === 0; })());
@@ -1472,8 +1686,12 @@ function rollOffersHas(player, risky) {
   const plain = baseStats('scout');
   ok('Reinforced Frames is worth 2 hull, not a stack',
     baseStats('scout', loadoutFlags(['m_hp'])).maxHp === plain.maxHp + 2);
-  ok('Munitions Contract is a flat 20%',
-    Math.abs(baseStats('scout', loadoutFlags(['m_dmg'])).damage - plain.damage * 1.2) < 1e-9);
+  ok('Munitions Contract adds 25% damage and 15% bullet size',
+    (() => {
+      const armed = baseStats('scout', loadoutFlags(['m_dmg']));
+      return Math.abs(armed.damage - plain.damage * 1.25) < 1e-9 &&
+        Math.abs(armed.bulletSize - plain.bulletSize * 1.15) < 1e-9;
+    })());
   ok('Tuned Reactors moves speed and dash together',
     (() => {
       const s = baseStats('scout', loadoutFlags(['m_speed']));
@@ -2548,7 +2766,7 @@ function rollOffersHas(player, risky) {
 
 // --- 6m3. captured escorts -------------------------------------------------
 {
-  // roughly one Tank in sixteen is hauling a prisoner
+  // roughly one Tank in eleven is hauling a prisoner
   let tanks = 0, captives = 0;
   for (let seed = 0; seed < 200; seed++) {
     const g = new Game({ seed: seed * 991 + 5 });
@@ -2561,8 +2779,8 @@ function rollOffersHas(player, risky) {
     }
   }
   const rate = captives / tanks;
-  ok('a small share of Tanks carry a captured escort',
-    rate > 0.02 && rate < 0.11, `${(rate * 100).toFixed(1)}% of ${tanks} tanks`);
+  ok('about nine percent of Tanks carry a captured escort',
+    rate > 0.05 && rate < 0.14, `${(rate * 100).toFixed(1)}% of ${tanks} tanks`);
   ok('only Tanks take prisoners',
     (() => {
       const g = new Game({ seed: 4242 });
@@ -3093,8 +3311,8 @@ function rollOffersHas(player, risky) {
     const [, p] = carrier();
     ok('the Vanguard is a carrier with a five-point hull',
       isCarrier('vanguard') && p.stats.maxHp === 5 && p.stats.carrier);
-    ok('it is the slowest hull in the fleet',
-      SHIPS.every(s => s.id === 'vanguard' || baseStats(s.id).speed > p.stats.speed),
+    ok('it is the slowest hull on the open roster',
+      SHIPS.every(s => s.id === 'vanguard' || s.secret || baseStats(s.id).speed > p.stats.speed),
       `${p.stats.speed} vs ${SHIPS.map(s => baseStats(s.id).speed).join('/')}`);
     ok('it launches with a full bay', p.bay === CAP && p.stats.bay === CAP, `${CAP} fighters`);
     ok('only the Vanguard carries a bay',
@@ -3920,7 +4138,7 @@ function rollOffersHas(player, risky) {
   };
 
   ok('she is the secret hull', SHIPS.find(sh => sh.id === 'reliquary')?.secret === true);
-  ok('and the only one', SHIPS.filter(sh => sh.secret).length === 1);
+  ok('and one of two hidden hulls', SHIPS.filter(sh => sh.secret).length === 2);
   ok('two hull, and the thinnest in the fleet', (() => {
     const b = baseStats('reliquary');
     return b.maxHp === 2 && SHIPS.every(sh => sh.id === 'reliquary' || baseStats(sh.id).maxHp > 2);
@@ -4184,38 +4402,41 @@ function rollOffersHas(player, risky) {
     return g.shrines.length === 1 && p.choir === before &&
       g.events.some(e => e.t === 'shrine');
   })(), 'the meter is for golems and rescues — making the shrine compete meant never placing it');
-  ok('pressing it again breaks the shrine for bodies', (() => {
+  ok('a follow-up raises one amalgam at the Reliquary without breaking the shrine', (() => {
     const [g, p] = crew(1);
-    p.charges = 2; p.abT = 0;
+    p.charges = 1; p.abT = 0;
     g.useAbility(1);
     p.abT = 0; p.choir = choirMax(g.level);
     g.useAbility(1);
-    return g.shrines.length === 0 && g.amalgams.length === SHRINE.shatter &&
-      g.events.some(e => e.t === 'shatter');
-  })(), `a standing shrine is income; a shattered one is ${SHRINE.shatter} bodies now`);
-  ok('breaking it costs no charge — the charge bought the shrine', (() => {
+    const a = g.amalgams[0];
+    return g.shrines.length === 1 && g.amalgams.length === 1 &&
+      a.x === p.x && a.y === p.y - 10 && !g.events.some(e => e.t === 'shatter');
+  })(), 'the income source stays in play and the body gets up at her hull');
+  ok('the follow-up works with zero charges — the shrine already paid that cost', (() => {
     const [g, p] = crew(1);
-    p.charges = 2; p.abT = 0;
+    p.charges = 1; p.abT = 0;
     g.useAbility(1);
-    const held = p.charges;
+    if (p.charges !== 0) return false;
     p.abT = 0; p.choir = choirMax(g.level);
-    g.useAbility(1);
-    return held === 1 && p.charges === held && g.shrines.length === 0;
-  })(), 'cashing it in is a decision about the meter and nothing else');
-  ok('and breaking it costs her the meter', (() => {
+    return g.useAbility(1) && p.charges === 0 && g.amalgams.length === 1;
+  })(), 'regression: the old blanket charge check made the supposedly-free action unusable');
+  ok('one on-demand amalgam costs less Choir than one golem',
+    amalgamCost(12) < golemCost(12) && CHOIR.amalgam < CHOIR.golem,
+    `${Math.round(CHOIR.amalgam * 100)}% versus ${Math.round(CHOIR.golem * 100)}%`);
+  ok('an on-demand amalgam spends exactly its share of the Choir', (() => {
     const [g, p] = crew(1);
-    p.charges = 2; p.abT = 0;
+    p.charges = 1; p.abT = 0;
     g.useAbility(1);
     p.abT = 0; p.choir = choirMax(g.level);
     const before = p.choir;
     g.useAbility(1);
-    return Math.abs((before - p.choir) - shatterCost(g.level)) < 0.01;
+    return Math.abs((before - p.choir) - amalgamCost(g.level)) < 0.01;
   })());
   ok('a Choir too thin to pay leaves the shrine standing', (() => {
     const [g, p] = crew(1);
-    p.charges = 2; p.abT = 0;
+    p.charges = 1; p.abT = 0;
     g.useAbility(1);
-    p.abT = 0; p.choir = shatterCost(g.level) - 1;
+    p.abT = 0; p.choir = amalgamCost(g.level) - 1;
     const charges = p.charges;
     const used = g.useAbility(1);
     return used === false && g.shrines.length === 1 && g.amalgams.length === 0 &&
@@ -4230,6 +4451,47 @@ function rollOffersHas(player, risky) {
     g.useAbility(1);
     return g.events.some(e => e.t === 'nochoir');
   })());
+  ok('holding Q for 2.5 seconds turns one full Choir into one charge', (() => {
+    const [g, p] = crew(1);
+    p.charges = 0; p.choir = choirMax(g.level);
+    g.setAbilityHeld(1, true);
+    for (let i = 0; i < Math.ceil(CHOIR.requiem * 60) + 1; i++) g.stepChoir(p, DT);
+    const charged = p.charges === 1 && p.choir === 0 && p.requiemCompleted &&
+      g.events.some(e => e.t === 'requiemcharge');
+    g.setAbilityHeld(1, false);
+    return charged && g.shrines.length === 0;
+  })(), `${CHOIR.requiem}s, and releasing after completion does not also plant a shrine`);
+  ok('a short full-Choir press remains a tap instead of becoming a partial charge', (() => {
+    const [g, p] = crew(1);
+    p.charges = 1; g.useAbility(1);             // leave a standing shrine and zero charges
+    p.abT = 0; p.choir = choirMax(g.level);
+    g.setAbilityHeld(1, true);
+    for (let i = 0; i < 60; i++) g.stepChoir(p, DT);
+    g.setAbilityHeld(1, false);
+    return p.charges === 0 && p.requiemT === 0 && g.shrines.length === 1 &&
+      g.amalgams.length === 1;
+  })());
+  ok('the Requiem channel cuts movement speed by 66%', (() => {
+    const speed = channel => {
+      const [g, p] = crew(1);
+      p.choir = channel ? choirMax(g.level) : 0;
+      p.charges = 0;
+      if (channel) g.setAbilityHeld(1, true);
+      p.input = { r: 1 };
+      g.stepPlayers(DT, false);
+      return Math.abs(p.vx);
+    };
+    const normal = speed(false), slowed = speed(true);
+    return slowed > 0 && Math.abs(slowed / normal - CHOIR.channelSlow) < 0.02;
+  })());
+  ok('the same slowdown and channel state appear while raising a golem', (() => {
+    const [g, p] = crew(1);
+    p.choir = choirMax(g.level); p.input = { r: 1 };
+    const base = p.stats.speed * 14 * DT;
+    g.stepPlayers(DT, false);
+    return p.choirChannel === 1 && p.stillT > 0 &&
+      Math.abs(p.vx / base - CHOIR.channelSlow) < 0.02;
+  })());
   ok('the shrine stands long enough to be a place rather than a burst',
     SHRINE.life >= 45, `${SHRINE.life}s`);
   ok('and she only ever holds one', (() => {
@@ -4238,7 +4500,7 @@ function rollOffersHas(player, risky) {
     for (let i = 0; i < 5; i++) { p.abT = 0; g.useAbility(1); }
     return g.shrines.length <= 1;
   })());
-  ok('breaking somebody else\'s is not on the table', (() => {
+  ok('somebody else\'s shrine does not replace your own', (() => {
     const [g, p] = crew(2);
     const mate = g.players.get(2);
     g.shrines.push({ id: 99, owner: mate.id, c: 1, x: 300, y: 300, t: 9, took: 0 });
@@ -5666,17 +5928,20 @@ function rollOffersHas(player, risky) {
 // --- 28. awards ------------------------------------------------------------
 {
   ok('every award has an id, a name and a description',
-    ACHIEVEMENTS.length >= 9 &&
+    ACHIEVEMENTS.length >= 12 &&
     ACHIEVEMENTS.every(a => a.id && a.name && a.desc));
   ok('their ids are unique', new Set(ACHIEVEMENT_IDS).size === ACHIEVEMENT_IDS.length);
-  ok('one and only one is personal',
-    ACHIEVEMENTS.filter(a => a.personal).length === 1 &&
-    ACHIEVEMENTS.find(a => a.personal).id === 'collector');
+  ok('profile-specific awards are personal',
+    JSON.stringify(ACHIEVEMENTS.filter(a => a.personal).map(a => a.id).sort()) ===
+      JSON.stringify(['collector', 'lastlight_unlocked', 'reliquary_unlocked']));
   ok('a stored shelf is cleaned of junk and duplicates',
     JSON.stringify(sanitiseAchievements(['warden', 'warden', 'nonsense', null])) ===
       JSON.stringify(['warden']));
   ok('there is an award for every boss',
     ['warden', 'preator', 'vizier', 'emperor'].every(id => ACHIEVEMENT_IDS.includes(id)));
+  ok('the race and both secret hulls have awards',
+    ['throne_race', 'reliquary_unlocked', 'lastlight_unlocked']
+      .every(id => ACHIEVEMENT_IDS.includes(id)));
 
   const run = (opts = {}) => {
     const g = new Game({ seed: 12, ...opts });
@@ -5752,6 +6017,228 @@ function rollOffersHas(player, risky) {
     g.startRun();
     return g.awards.size === 0 && g.investCount === 0 && g.tipCount === 0;
   })());
+}
+
+// --- The Last Light --------------------------------------------------------
+{
+  const make = () => {
+    const g = new Game({ seed: 7 });
+    const p = g.addPlayer(1, 'Dawn', 'lastlight', {}, 0);
+    g.phase = PHASE.COMBAT; p.invuln = 0;
+    return [g, p];
+  };
+
+  ok('The Last Light begins as a ten-point composite', (() => {
+    const [, p] = make();
+    return p.hp === 10 && p.stats.maxHp === 10 && Object.values(p.ll.parts).every(Boolean);
+  })());
+  ok('and is the largest player ship in the game when complete', (() => {
+    const [g, p] = make();
+    return g.hitRadius(p) > squadRadius(5) && g.hitRadius(p) >= 66;
+  })(), `${LAST_LIGHT.parts.length} subsystem sockets`);
+  ok('its collision follows the current composite rather than one permanent circle', (() => {
+    const [g, p] = make();
+    p.ll.parts.wingR = 0; p.ll.lost.push('wingR'); g.syncLastLight(p);
+    const left = LAST_LIGHT.parts.find(x => x.id === 'wingL');
+    const right = LAST_LIGHT.parts.find(x => x.id === 'wingR');
+    return !g.playerHit(p, p.x + right.x, p.y + right.y, 0) &&
+      g.playerHit(p, p.x + left.x, p.y + left.y, 0);
+  })());
+  ok('a hit destroys one subsystem and its hull point', (() => {
+    const [g, p] = make(); p.ll.mantle = 0;
+    g.hurtPlayer(p, 1);
+    return p.ll.lost.length === 1 && p.hp === 9 && p.stats.maxHp === 9;
+  })());
+  ok('combat repair rephases the most recently destroyed subsystem', (() => {
+    const [g, p] = make(); p.ll.mantle = 0; g.hurtPlayer(p, 1); p.invuln = 0;
+    const lost = p.ll.lost[0]; g.healPlayer(p, 1);
+    return p.ll.parts[lost] && !p.ll.lost.length && p.hp === 10 && p.stats.maxHp === 10;
+  })());
+  ok('Solar Mantle catches a hit without losing a component', (() => {
+    const [g, p] = make(); g.hurtPlayer(p, 1);
+    return p.hp === 10 && p.ll.mantle === 0 && p.ll.lost.length === 0;
+  })());
+  ok('Noon Lens carries the flagship core gun', (() => {
+    const [g, p] = make();
+    g.playerShoot(p, 1); const noon = g.pbullets.pop();
+    p.ll.parts.lens = 0; p.ll.lost.push('lens'); g.syncLastLight(p);
+    g.playerShoot(p, 1); const dark = g.pbullets.pop();
+    return Math.abs(noon.dmg - dark.dmg * LAST_LIGHT.lensDamage) < 1e-9 &&
+      Math.abs(noon.r - dark.r * LAST_LIGHT.lensSize) < 1e-9 &&
+      noon.spd > dark.spd && noon.pierce === dark.pierce + 1;
+  })());
+  ok('both Crown turrets acquire and fire without the main trigger', (() => {
+    const [g, p] = make(); p.input.f = 0;
+    g.enemies.push(
+      { x: p.x - 150, y: p.y - 80, r: 10, hp: 10, maxHp: 10 },
+      { x: p.x + 150, y: p.y - 80, r: 10, hp: 10, maxHp: 10 });
+    g.stepLightTurrets(p, DT, false, false, 1);
+    return g.pbullets.length === 2 && p.ll.turretA.turretL !== p.ll.turretA.turretR;
+  })());
+  ok('the main cannon is deliberate while Crown fire is rapid and light', (() => {
+    const b = baseStats('lastlight');
+    return b.fireRate === 1.5 && LAST_LIGHT.turretRate >= 6 && LAST_LIGHT.turretDamage <= 0.16;
+  })(), `${baseStats('lastlight').fireRate}/s main, ${LAST_LIGHT.turretRate}/s Crown at x${LAST_LIGHT.turretDamage}`);
+  ok('the primary, Crown and Seraph guns all carry visibly larger rounds', (() => {
+    const b = baseStats('lastlight');
+    return b.bulletSize === 1 && LAST_LIGHT.turretSize >= 0.8 && LAST_LIGHT.seraphSize >= 0.9;
+  })(), `primary ${baseStats('lastlight').bulletSize}, Crown ×${LAST_LIGHT.turretSize}, Seraph ×${LAST_LIGHT.seraphSize}`);
+  ok('each Seraph wing carries two fighters for a four-craft pincer', (() => {
+    const [g, p] = make(); g.launchSeraphPair(p); g.launchSeraphPair(p);
+    return p.seraph.length === 4 && p.ll.wingReady.wingL === 0 && p.ll.wingReady.wingR === 0 &&
+      p.seraph.filter(f => f.side < 0).length === 2 && p.seraph.filter(f => f.side > 0).length === 2;
+  })());
+  ok('losing one Seraph wing leaves a one-sided sortie', (() => {
+    const [g, p] = make(); p.ll.parts.wingL = 0; p.ll.lost.push('wingL'); g.syncLastLight(p);
+    g.launchSeraphPair(p); g.launchSeraphPair(p);
+    return p.seraph.length === 2 && p.seraph.every(f => f.wing === 'wingR');
+  })());
+  ok('a destroyed Seraph rebuilds its own berth in eight seconds', (() => {
+    const [g, p] = make();
+    p.ll.wingReady.wingL = 1; p.ll.wingRebuild.wingL.push(LAST_LIGHT.seraphRebuild);
+    for (let i = 0; i < Math.ceil((LAST_LIGHT.seraphRebuild - 0.2) / DT); i++) g.stepLastLight(p, DT);
+    if (p.ll.wingReady.wingL !== 1) return false;
+    for (let i = 0; i < Math.ceil(0.25 / DT); i++) g.stepLastLight(p, DT);
+    return p.ll.wingReady.wingL === 2 && p.ll.wingRebuild.wingL.length === 0;
+  })(), `${LAST_LIGHT.seraphRebuild}s fabrication`);
+  ok('Seraph fighters use the reduced fire rate and damage', (() => {
+    const [g, p] = make(); g.launchSeraphPair(p);
+    g.enemies.push({ x: p.x, y: p.y - 220, r: 10, hp: 100, maxHp: 100 });
+    for (let i = 0; i < 60; i++) g.stepSeraph(p, DT, false, 1);
+    return LAST_LIGHT.seraphRate === 2.55 && LAST_LIGHT.seraphDamage === 0.336 &&
+      g.pbullets.length >= 4;
+  })(), `${LAST_LIGHT.seraphRate}/s`);
+  ok('Tactical Jump charges toward a marked endpoint and fires on release', (() => {
+    const [g, p] = make(); const y = p.y;
+    p.invuln = 0; p.input = { u: 1, dash: 1 };
+    g.stepPlayers(DT, false);
+    const min = Math.hypot(p.ll.jumpX - p.x, p.ll.jumpY - p.y);
+    for (let i = 0; i < 60; i++) g.stepPlayers(DT, false);
+    const charged = Math.hypot(p.ll.jumpX - p.x, p.ll.jumpY - p.y);
+    const target = [p.ll.jumpX, p.ll.jumpY];
+    p.input = { u: 1, dash: 0 }; g.stepPlayers(DT, false);
+    return min >= LAST_LIGHT.jumpMin - 2 && charged > min * 2 &&
+      Math.hypot(p.x - target[0], p.y - target[1]) < 1 && p.y < y &&
+      p.dashT === LAST_LIGHT.jumpCooldown && p.dashing <= 0 &&
+      p.invuln >= LAST_LIGHT.jumpIframes - 1;
+  })());
+  ok('Tactical Jump cannot be replotted during its recovery', (() => {
+    const [g, p] = make();
+    p.input = { r: 1, dash: 1 }; g.stepPlayers(DT, false);
+    p.input = { r: 1, dash: 0 }; g.stepPlayers(DT, false);
+    const x = p.x;
+    p.input = { dash: 1 };
+    for (let i = 0; i < 60; i++) g.stepPlayers(DT, false);
+    return p.x === x && !p.ll.jumpHeld && p.ll.jumpT === 0 &&
+      p.dashT > 0.9 && p.dashT < 1.1;
+  })(), `${LAST_LIGHT.jumpCooldown}s recovery`);
+  ok('a tap still jumps roughly one complete flagship length', (() => {
+    const [g, p] = make(); p.input = { r: 1, dash: 1 }; g.stepPlayers(DT, false);
+    const x = p.x; p.input = { r: 1, dash: 0 }; g.stepPlayers(DT, false);
+    return p.x - x >= LAST_LIGHT.jumpMin - 2;
+  })());
+  ok('the slower base hull reaches 238 speed only with both Halo engines', (() => {
+    const [g] = make(); const s = g.snapshot().ps[0];
+    return baseStats('lastlight').speed === 190 && s.sp === 238 &&
+      s.dcm === LAST_LIGHT.jumpCooldown && Math.abs(s.ddm - 1.3) < 1e-9;
+  })());
+  ok('each Halo engine adds 15% dash distance', (() => {
+    const [g, p] = make();
+    const both = g.snapshot().ps[0].ddm;
+    p.ll.parts.engineL = 0; p.ll.lost.push('engineL'); g.syncLastLight(p);
+    const one = g.snapshot().ps[0].ddm;
+    p.ll.parts.engineR = 0; p.ll.lost.push('engineR'); g.syncLastLight(p);
+    return Math.abs(both - 1.30) < 1e-9 && Math.abs(one - 1.15) < 1e-9 &&
+      Math.abs(g.snapshot().ps[0].ddm - 1) < 1e-9;
+  })());
+  ok('the Noon Lens makes sustained main-gun fire build Paradox quickly', (() => {
+    const [g, p] = make();
+    p.ll.wingReady.wingL = 0; p.ll.wingReady.wingR = 0;
+    p.input.f = 1; p.fireT = 0; g.stepPlayers(DT, false);
+    const noon = p.ll.paradox;
+    p.ll.parts.lens = 0; p.ll.lost.push('lens'); g.syncLastLight(p);
+    p.ll.paradox = 0; p.ll.hot = false; p.fireT = 0; g.stepPlayers(DT, false);
+    return Math.abs(noon - LAST_LIGHT.paradoxLensGun) < 1e-9 &&
+      Math.abs(p.ll.paradox - LAST_LIGHT.paradoxGun) < 1e-9 && noon >= p.ll.paradox * 3;
+  })(), `Lens ${LAST_LIGHT.paradoxLensGun} vs core ${LAST_LIGHT.paradoxGun} Paradox per shot`);
+  ok('Locksight seals one random system instead of collapsing the flagship to one HP', (() => {
+    const [g, p] = make(); g.applyUpgrade(p, getUpgrade('locksight'));
+    const id = p.ll.sealed[0];
+    return p.ll.coreMax === 1 && p.ll.coreHp === 1 && p.ll.sealed.length === 1 &&
+      !p.ll.parts[id] && !p.ll.lost.includes(id) && p.stats.maxHp === 9 && p.hp === 9;
+  })());
+  ok('a max-hull refit re-enables a permanently disabled system first', (() => {
+    const [g, p] = make(); g.applyUpgrade(p, getUpgrade('locksight'));
+    const id = p.ll.sealed[0]; g.applyUpgrade(p, getUpgrade('hp1'));
+    return p.ll.sealed.length === 0 && p.ll.parts[id] && p.stats.maxHp === 10 && p.hp === 10;
+  })());
+  ok('Locksight-disabled systems stay disabled through an ordinary respawn', (() => {
+    const [g, p] = make(); g.applyUpgrade(p, getUpgrade('locksight'));
+    const id = p.ll.sealed[0]; p.ll.mantle = 0; p.invuln = 0; g.hurtPlayer(p, 99);
+    for (let i = 0; i < 240 && !p.alive; i++) g.stepPlayers(DT, false);
+    return p.alive && g.lives === 1 && p.ll.sealed.includes(id) && !p.ll.parts[id] &&
+      p.stats.maxHp === 9 && p.hp === 9;
+  })());
+  ok('a Last Light death spends two shared lives', (() => {
+    const [g, p] = make(); const before = g.lives;
+    p.ll.mantle = 0; p.invuln = 0; g.hurtPlayer(p, 99);
+    return !p.alive && g.lives === before - 2 && g.ctr.lives === 2;
+  })());
+  ok('with one life left the flagship returns as a random half-built hull', (() => {
+    const [g, p] = make(); g.lives = 1;
+    p.ll.mantle = 0; p.invuln = 0; g.hurtPlayer(p, 99);
+    for (let i = 0; i < 240 && !p.alive; i++) g.stepPlayers(DT, false);
+    return p.alive && g.lives === 0 && p.hp === 5 && p.stats.maxHp === 5 &&
+      p.ll.lost.length === 5 && !p.lightHalfRespawn;
+  })());
+  ok('max Paradox temporarily desynchronizes one physical subsystem', (() => {
+    const [g, p] = make(); p.ll.paradox = LAST_LIGHT.paradoxMax; g.stepLastLight(p, DT);
+    return Object.keys(p.ll.desync).length === 1 && p.hp === 9 && p.ll.paradox === LAST_LIGHT.paradoxReset;
+  })());
+  ok('and the subsystem returns intact when the desync ends', (() => {
+    const [g, p] = make(); p.ll.paradox = LAST_LIGHT.paradoxMax; g.stepLastLight(p, DT);
+    for (let i = 0; i < Math.ceil(LAST_LIGHT.desyncTime / DT) + 1; i++) g.stepLastLight(p, DT);
+    return Object.keys(p.ll.desync).length === 0 && p.hp === 10;
+  })());
+  ok('Second Sunrise restores capabilities as echoes but never adds structural hull', (() => {
+    const [g, p] = make(); g.coreOnlyLastLight(p); p.charges = 1;
+    const fired = g.useAbility(p.id);
+    return fired && p.ll.sunT > 0 && g.lightOnline(p, 'lens') && p.hp === 1 && p.stats.maxHp === 1;
+  })());
+  ok('an ordinary crew-life respawn rebuilds the complete flagship', (() => {
+    const [g, p] = make(); g.coreOnlyLastLight(p); g.healPlayer(p, 0, true);
+    return p.hp === 10 && p.stats.maxHp === 10 && !p.ll.lost.length;
+  })());
+  ok('a Reliquary rescue returns only the pathetic core', (() => {
+    const [g, p] = make(); g.coreOnlyLastLight(p);
+    return p.hp === 1 && p.stats.maxHp === 1 && p.ll.lost.length === LAST_LIGHT.parts.length;
+  })());
+  ok('the Last Light state rides the snapshot for composite rendering', (() => {
+    const [g, p] = make(); const s = g.snapshot().ps[0];
+    return s.ll === (1 << LAST_LIGHT.parts.length) - 1 && s.lx === 0 && s.px === 0 &&
+      Array.isArray(s.sf) && s.ta.length === 2 && s.ddm === 1.3;
+  })());
+}
+
+// --- run restart hygiene ---------------------------------------------------
+{
+  const g = makeGame(1);
+  const p = g.players.get(1);
+  p.shipId = 'reliquary';
+  g.startRun();
+  Object.assign(p, {
+    golems: [{ id: 999 }], choir: 88, stillT: 2, streak: 9, rampT: 7,
+    snareT: 3, fireT: 4, dashT: 5, dashing: 6, riftT: 7,
+  });
+  g.beams.push({ x: 1, c: 0, t: 9 });
+  g.events.push({ t: 'old' });
+  g.startRun();
+  ok('a new run clears every pilot combat state',
+    p.golems.length === 0 && p.choir === 0 && p.stillT === 0 && p.streak === 0 &&
+    p.rampT === 0 && p.snareT === 0 && p.fireT === 0 && p.dashT === 0 &&
+    p.dashing === 0 && p.riftT === 0);
+  ok('a new run clears transient world effects and events',
+    g.beams.length === 0 && !g.events.some(e => e.t === 'old'));
 }
 
 const failed = results.filter(r => !r.pass);

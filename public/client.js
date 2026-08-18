@@ -3,10 +3,9 @@
 // ---------------------------------------------------------------------------
 import { Renderer, QUALITY, DEFAULT_QUALITY, WORLD_W, WORLD_H, COLORS, SCENES, hullReach, squadReach, squadDrop } from './render.js';
 import { AudioDirector } from './audio.js';
+import { PLAYER_BAND_TOP, ENEMY_FLAGS as EF, HUD_MECHANICS, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from './protocol.js';
 
 // mirrors PLAYER_BAND_TOP in server/constants.js (a test asserts they match)
-const PLAYER_BAND_TOP = 34;
-
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
 // How far behind live we render. This is a *jitter* buffer, not a latency
@@ -22,38 +21,32 @@ const JITTER_CEILING = 200;
 
 // mirrors EF in server/game.js — a test asserts the two agree
 // mirrors SQUAD.moxieMin/Max in server/ships.js (a test asserts they match)
-const MOXIE_MIN = 0;
-const MOXIE_MAX = 0.80;
+const MOXIE_MIN = HUD_MECHANICS.moxieMin;
+const MOXIE_MAX = HUD_MECHANICS.moxieMax;
 
 // mirrors CHOIR in server/ships.js (likewise)
-const CHOIR_GOLEM = 0.30;
-const CHOIR_REVIVE = 0.48;
-const CHOIR_SHATTER = 0.45;
-const CHOIR_GOLEMS = 3;
-const CHOIR_STILL = 1.5;
+const CHOIR_GOLEM = HUD_MECHANICS.choirGolem;
+const CHOIR_REVIVE = HUD_MECHANICS.choirRevive;
+const CHOIR_AMALGAM = HUD_MECHANICS.choirAmalgam;
+const CHOIR_GOLEMS = HUD_MECHANICS.choirGolems;
 
 // What the Choir can pay for right now, cheapest first — so the row reads as a
 // ladder and you can see at a glance how far up it you are.
 const CHOIR_SPEND = [
+  ['AMALGAM', CHOIR_AMALGAM],
   ['RAISE', CHOIR_GOLEM],
-  ['BREAK', CHOIR_SHATTER],
   ['RESCUE', CHOIR_REVIVE],
 ];
 
 // mirrors ARC in server/ships.js (likewise)
-const ARC_SPREAD = Math.PI * 0.86;
-const ARC_FACING = -Math.PI / 2;
-const ARC_PANELS = 3;
+const ARC_SPREAD = HUD_MECHANICS.arcSpread;
+const ARC_FACING = HUD_MECHANICS.arcFacing;
+const ARC_PANELS = HUD_MECHANICS.arcPanels;
 
 // mirrors RAIL.streakStep/streakMax in server/ships.js (likewise)
-const RAIL_STEP = 0.20;
-const RAIL_MAX = 1.00;
+const RAIL_STEP = HUD_MECHANICS.railStep;
+const RAIL_MAX = HUD_MECHANICS.railMax;
 const RAIL_CAP = Math.ceil(RAIL_MAX / RAIL_STEP);
-
-const EF = {
-  FLASH: 1, BOSS: 2, CLOAK: 4, DIVE: 8, SHIELD: 16,
-  BUFF: 32, CAPTIVE: 64, STUN: 128, SLOW: 256, BURN: 512,
-};
 
 const renderer = new Renderer($('#game'));
 const audio = new AudioDirector();
@@ -63,8 +56,10 @@ const state = {
   ships: [], metaUpgrades: [], profile: null,
   buffer: [], latest: null, phase: 'lobby',
   offers: [], picked: null, draftTimer: 0,
+  mode: 'standard', coopetition: false, draftTurn: null, draftOrder: [],
   crewPicked: {}, roomPlayers: [],
   predict: null, endStats: null, sb: null,
+  flippedSecrets: new Set(),
   // link quality, measured from snapshot arrivals
   net: { gaps: [], last: 0, delay: INTERP_MIN, fps: 60, worst: 0 },
 };
@@ -115,6 +110,24 @@ function shipName(id) {
 
 function store(k, v) { try { if (v != null) localStorage.setItem(k, v); } catch {} }
 function load(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }
+
+/**
+ * Render's free instances do not have durable application disks. Keep the
+ * small progression record in the pilot's browser as well as on the server,
+ * so a sleeping or rebuilt instance cannot erase a family's hangar.
+ */
+function persistProfileCookie(profile) {
+  try {
+    const json = JSON.stringify({ v: 1, p: profile });
+    const bytes = new TextEncoder().encode(json);
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    const value = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (value.length > 3800) return;
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `sc_profile=${value}; Path=/; Max-Age=${60 * 60 * 24 * 365 * 2}; SameSite=Lax${secure}`;
+  } catch { /* cookies can be disabled; the server backup still works locally */ }
+}
 
 // ---------------------------------------------------------------------------
 // Networking
@@ -172,11 +185,14 @@ function handle(m) {
 
     case 'secret':
       // earned at the Throne, and announced the moment it is
-      toast('SOMETHING FOLLOWED YOU BACK — double-click the VANGUARD');
+      toast(m.ship === 'lastlight'
+        ? 'THE SUN REMEMBERS YOU — double-click the SCOUT'
+        : 'SOMETHING FOLLOWED YOU BACK — double-click the VANGUARD');
       break;
 
     case 'profile':
       state.profile = m.profile;
+      persistProfileCookie(m.profile);
       $('#coreCount').textContent = m.profile.medals ?? 0;
       renderHangar();
       renderAwards();
@@ -194,6 +210,8 @@ function handle(m) {
       state.roomPlayers = m.players;
       state.difficulty = m.difficulty || 'normal';
       state.difficulties = m.difficulties || state.difficulties;
+      state.mode = m.mode || (m.coopetition ? 'coopetition' : 'standard');
+      state.coopetition = !!m.coopetition;
       $('#roomCode').textContent = m.code;
       renderCrew();
       if (m.phase === 'lobby') { lastPhase = 'lobby'; showScreen('screen-lobby'); }
@@ -235,9 +253,12 @@ function handle(m) {
     }
 
     case 'draft':
-      state.offers = m.offers;
-      state.picked = null;
-      state.crewPicked = {};
+      state.offers = m.offers || [];
+      state.coopetition = !!m.coopetition;
+      state.draftTurn = m.turn ?? null;
+      state.draftOrder = m.order || [];
+      state.crewPicked = m.picked || {};
+      state.picked = state.crewPicked[state.id] || null;
       renderDraft();
       showScreen('screen-draft');
       break;
@@ -258,6 +279,12 @@ function handle(m) {
       if (m.host != null) state.host = m.host;
       renderEnd(m.stats);
       showScreen('screen-end');
+      break;
+
+    case 'racewipe':
+      toast(m.m || `CREW WIPED — returning to Sector ${m.sector}`);
+      state.buffer.length = 0;
+      lastLevel = 0;
       break;
 
     case 'achieved': {
@@ -296,6 +323,7 @@ function onPhase(ph) {
 // Input
 // ---------------------------------------------------------------------------
 const keys = new Set();
+const abilityKeys = new Set();
 const MAP = {
   ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r',
   ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd',
@@ -312,18 +340,34 @@ addEventListener('keydown', e => {
   if (typing()) return;
   if (e.code === 'KeyM') setOpt('bar', !opts.bar);
   if (e.code === 'KeyF') setOpt('fps', !opts.fps);
-  // Q is both: a tap spends a charge on the instant abilities, and being held
-  // is what raises the Bulwark's barrier. The server ignores whichever of the
-  // two does not apply to the hull you are flying.
-  if ((e.code === 'KeyQ' || e.code === 'KeyE') && state.room) { send({ t: 'ability' }); e.preventDefault(); }
-  if (MAP[e.code]) { keys.add(MAP[e.code]); e.preventDefault(); }
+  // Q is both a tap and a hold. Sending both edges lets the server distinguish
+  // the Reliquary's 2.5-second channel without trusting a client-side timer.
+  if (e.code === 'KeyQ' || e.code === 'KeyE') {
+    const first = abilityKeys.size === 0;
+    abilityKeys.add(e.code); keys.add('ab');
+    if (first && state.room) send({ t: 'ability', held: 1 });
+    e.preventDefault();
+  } else if (MAP[e.code]) { keys.add(MAP[e.code]); e.preventDefault(); }
   if ($('#screen-draft').classList.contains('active')) {
     const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
-    if (n != null && state.offers[n] && !state.picked) pick(state.offers[n].id);
+    const myTurn = !state.coopetition || state.draftTurn === state.id;
+    if (n != null && state.offers[n] && !state.picked && myTurn) pick(state.offers[n].id);
   }
 });
-addEventListener('keyup', e => { if (MAP[e.code]) { keys.delete(MAP[e.code]); e.preventDefault(); } });
-addEventListener('blur', () => keys.clear());
+addEventListener('keyup', e => {
+  if (e.code === 'KeyQ' || e.code === 'KeyE') {
+    abilityKeys.delete(e.code);
+    if (abilityKeys.size === 0) {
+      keys.delete('ab');
+      if (state.room) send({ t: 'ability', held: 0 });
+    }
+    e.preventDefault();
+  } else if (MAP[e.code]) { keys.delete(MAP[e.code]); e.preventDefault(); }
+});
+addEventListener('blur', () => {
+  if (abilityKeys.size && state.room) send({ t: 'ability', held: 0 });
+  abilityKeys.clear(); keys.clear();
+});
 
 let lastInput = '';
 setInterval(() => {
@@ -346,6 +390,10 @@ setInterval(() => {
 // Interpolation + render loop
 // ---------------------------------------------------------------------------
 function lerp(a, b, k) { return a + (b - a) * k; }
+function lerpAngle(a, b, k) {
+  const d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  return a + d * k;
+}
 
 function interpolated() {
   const buf = state.buffer;
@@ -385,13 +433,17 @@ function interpolated() {
   s.ps = b.s.ps.map(p => {
     const q = amap.get(p.i);
     if (!q) return p;
+    const jumped = p.s === 'lastlight' && p.ji !== q.ji;
     return {
       ...p,
-      x: lerp(q.x, p.x, k), y: lerp(q.y, p.y, k),
+      x: jumped ? p.x : lerp(q.x, p.x, k), y: jumped ? p.y : lerp(q.y, p.y, k),
       wg: lerpCraft(q.wg, p.wg),
       fg: lerpCraft(q.fg, p.fg),
+      sf: lerpCraft(q.sf, p.sf),
+      ta: p.ta?.map((ang, i) => lerpAngle(q.ta?.[i] ?? ang, ang, k)),
     };
   });
+  s.am = lerpCraft(a.s.am, b.s.am);
   // Enemies arrive with their booleans packed into `q` and their defaults
   // omitted, so unpack them here — everything downstream still sees plain
   // named flags. Mirrors EF in server/game.js.
@@ -423,12 +475,16 @@ function interpolated() {
 function predictLocal(s, dt) {
   const me = s?.ps.find(p => p.i === state.id);
   if (!me || !me.a) { state.predict = null; return; }
-  const P = state.predict ||= { x: me.x, y: me.y, vx: 0, vy: 0 };
+  const P = state.predict ||= { x: me.x, y: me.y, vx: 0, vy: 0, ji: me.ji };
+  if (me.s === 'lastlight' && P.ji !== me.ji) {
+    P.x = me.x; P.y = me.y; P.vx = 0; P.vy = 0; P.ji = me.ji;
+  }
 
   const ax = (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0);
   const ay = (keys.has('d') ? 1 : 0) - (keys.has('u') ? 1 : 0);
   const len = Math.hypot(ax, ay) || 1;
-  const spd = (me.sp || 300) * (me.d ? 3.1 : 1);
+  const spd = (me.sp || 300) * (me.cs ? HUD_MECHANICS.choirChannelSlow : 1) *
+    (me.d && me.s !== 'lastlight' ? 3.1 * (me.ddm || 1) : 1);
   P.vx += ((ax / len) * spd - P.vx) * Math.min(1, 14 * dt);
   P.vy += ((ay / len) * spd - P.vy) * Math.min(1, 14 * dt);
   P.x += P.vx * dt;
@@ -437,8 +493,19 @@ function predictLocal(s, dt) {
   // pull back toward the authoritative position
   P.x = lerp(P.x, me.x, Math.min(1, dt * 6));
   P.y = lerp(P.y, me.y, Math.min(1, dt * 6));
-  P.x = Math.max(26, Math.min(WORLD_W - 26, P.x));
-  P.y = Math.max(PLAYER_BAND_TOP, Math.min(WORLD_H - 34, P.y));
+  let bx = 26, up = 0, down = 34;
+  if (me.s === 'lastlight') {
+    bx = up = down = LAST_LIGHT_CORE_R;
+    for (let i = 0; i < LAST_LIGHT_PARTS.length; i++) {
+      if (!((me.ll || 0) & (1 << i))) continue;
+      const part = LAST_LIGHT_PARTS[i];
+      bx = Math.max(bx, Math.abs(part.x) + part.r);
+      up = Math.max(up, -part.y + part.r);
+      down = Math.max(down, part.y + part.r);
+    }
+  }
+  P.x = Math.max(bx, Math.min(WORLD_W - bx, P.x));
+  P.y = Math.max(PLAYER_BAND_TOP + up, Math.min(WORLD_H - down, P.y));
 
   if (Math.hypot(P.x - me.x, P.y - me.y) > 220) { P.x = me.x; P.y = me.y; }
   me.x = P.x; me.y = P.y;
@@ -599,15 +666,14 @@ function renderHangar() {
   if (!prof) return;
   const cur = load('ship', 'scout');
 
-  // A secret hull has no card of its own. It hides behind the Vanguard, and a
-  // double-click turns that card over — which is the only way anyone finds out
-  // it exists who has not already earned it.
-  const secret = state.ships.find(s => s.secret);
+  // Secret hulls borrow ordinary cards. Their server-authored cover lets the
+  // roster grow without teaching this screen another one-off flip trick.
   $('#shipGrid').innerHTML = state.ships.filter(s => !s.secret).map(base => {
-    const flipped = base.id === SECRET_COVER && state.flipped && prof.ships.includes(secret?.id);
+    const secret = secretForCover(base.id);
+    const flipped = !!secret && state.flippedSecrets.has(secret.id) && prof.ships.includes(secret.id);
     const s = flipped ? secret : base;
     const owned = prof.ships.includes(s.id);
-    return `<div class="card ship ${flipped ? 'secret' : ''} ${owned ? '' : 'locked'} ${owned && cur === s.id ? 'sel' : ''}" data-ship="${s.id}" data-cover="${base.id}">
+    return `<div class="card ship ${flipped ? `secret secret-${s.id}` : ''} ${owned ? '' : 'locked'} ${owned && cur === s.id ? 'sel' : ''}" data-ship="${s.id}" data-cover="${base.id}">
       <canvas class="shipart" width="120" height="120" data-hull="${s.id}"></canvas>
       <b>${s.name}</b><p>${s.blurb}</p>
       <p class="ability">${s.ability ? `◈ ${s.ability.name} — ${s.ability.desc}` : ''}</p>
@@ -641,11 +707,8 @@ function renderHangar() {
       if (state.profile.ships.includes(id)) { store('ship', id); send({ t: 'ship', id }); renderHangar(); renderLobbyShips(); }
       else send({ t: 'buyship', id });
     };
-    // the Vanguard's card turns over, and only for someone who owns what is
-    // underneath it — for everyone else it is an ordinary card that does nothing
-    if (el.dataset.cover === SECRET_COVER) {
-      el.ondblclick = () => flipSecret(prof.ships.includes(secret?.id));
-    }
+    const secret = secretForCover(el.dataset.cover);
+    if (secret) el.ondblclick = () => flipSecret(secret, prof.ships.includes(secret.id));
   });
   $$('#metaGrid .card').forEach(el => el.onclick = () => {
     const id = el.dataset.meta;
@@ -687,7 +750,7 @@ function renderLobbyLoadout() {
   }).join('');
 }
 
-/** The awards shelf: everything on offer, lit if this callsign has it. */
+/** The awards shelf: everything on offer, lit if this browser profile has it. */
 function renderAwards() {
   const list = state.achievements || [];
   const got = new Set(state.profile?.achievements || []);
@@ -703,19 +766,21 @@ function renderAwards() {
     </div>`).join('');
 }
 
-// Which card the secret hull hides behind, and the one place that turns it over.
-const SECRET_COVER = 'vanguard';
+function secretForCover(cover) {
+  return state.ships.find(s => s.secret && s.secretCover === cover) || null;
+}
 
 /**
  * Flip the cover card, for anyone who has actually earned what is under it —
  * and fly whatever is now showing. Turning the card over and then having to
  * click it as well read as a bug the first time and as a chore after that.
  */
-function flipSecret(owned) {
+function flipSecret(secret, owned) {
   if (!owned) return;
-  const secret = state.ships.find(s => s.secret);
-  state.flipped = !state.flipped;
-  const pick = state.flipped ? secret?.id : SECRET_COVER;
+  const flipped = state.flippedSecrets.has(secret.id);
+  if (flipped) state.flippedSecrets.delete(secret.id);
+  else state.flippedSecrets.add(secret.id);
+  const pick = flipped ? secret.secretCover : secret.id;
   if (pick) { store('ship', pick); send({ t: 'ship', id: pick }); }
   audio.play('blink', 0.8);
   renderHangar();
@@ -728,14 +793,14 @@ function renderLobbyShips() {
   const cur = load('ship', 'scout');
   // the same card turns over here as in the hangar — picking a hull and
   // finding one should work the same way in both places
-  const secret = state.ships.find(s => s.secret);
-  const owned = !!secret && prof.ships.includes(secret.id);
   $('#lobbyShips').innerHTML = state.ships
     .filter(s => !s.secret && prof.ships.includes(s.id))
     .map(base => {
-      const flipped = base.id === SECRET_COVER && state.flipped && owned;
+      const secret = secretForCover(base.id);
+      const owned = !!secret && prof.ships.includes(secret.id);
+      const flipped = owned && state.flippedSecrets.has(secret.id);
       const s = flipped ? secret : base;
-      return `<div class="card ship ${flipped ? 'secret' : ''} ${cur === s.id ? 'sel' : ''}" data-ship="${s.id}" data-cover="${base.id}">
+      return `<div class="card ship ${flipped ? `secret secret-${s.id}` : ''} ${cur === s.id ? 'sel' : ''}" data-ship="${s.id}" data-cover="${base.id}">
         <canvas class="shipart" width="120" height="120" data-hull="${s.id}"></canvas>
         <b>${s.name}</b><p>${s.blurb}</p>
         <p class="ability">${s.ability ? `◈ ${s.ability.name}` : ''}</p>
@@ -749,7 +814,8 @@ function renderLobbyShips() {
       send({ t: 'ship', id: el.dataset.ship });
       renderLobbyShips();
     };
-    if (el.dataset.cover === SECRET_COVER) el.ondblclick = () => flipSecret(owned);
+    const secret = secretForCover(el.dataset.cover);
+    if (secret) el.ondblclick = () => flipSecret(secret, prof.ships.includes(secret.id));
   });
 }
 
@@ -759,14 +825,18 @@ function renderCrew() {
       <i class="dot" style="color:${COLORS[p.color]}"></i>
       <span class="nm">${p.name}</span>
       <span class="sh">${shipName(p.ship)}</span>
+      ${state.mode === 'race' ? `<span class="teamtag ${p.team ? 'b' : 'a'}">CREW ${p.team ? 'B' : 'A'}</span>` : ''}
       ${p.id === state.host ? '<span class="host">HOST</span>' : ''}
     </div>`).join('');
   const isHost = state.id === state.host;
-  $('#btnStart').disabled = !isHost;
+  const invalidRace = state.mode === 'race' && ![2, 4].includes(state.roomPlayers.length);
+  $('#btnStart').disabled = !isHost || invalidRace;
   $('#lobbyHint').textContent = isHost
-    ? `${state.roomPlayers.length}/4 pilots aboard. Launch when ready.`
+    ? (invalidRace ? 'A Throne Race needs exactly two or four pilots.'
+      : `${state.roomPlayers.length}/4 pilots aboard. Launch when ready.`)
     : 'Waiting for the host to launch…';
   renderDifficulty();
+  renderCoopetition();
 }
 
 /** The host picks the difficulty; everyone else just sees what was chosen. */
@@ -782,6 +852,22 @@ function renderDifficulty() {
     (isHost ? '' : '<p class="hint">Only the host can change this.</p>');
 }
 
+/** Standard, sequential coopetition, or two independently simulated race crews. */
+function renderCoopetition() {
+  const isHost = state.id === state.host;
+  const modes = [
+    { id: 'standard', name: 'STANDARD', desc: 'One crew. Independent choices.' },
+    { id: 'coopetition', name: 'COOPETITION', desc: 'Kill order. Exclusive choices.' },
+    { id: 'race', name: 'THRONE RACE', desc: 'Two crews. First to defeat the Emperor wins.' },
+  ];
+  $('#coopPick').innerHTML = modes.map(m => `
+    <button class="diffbtn ${state.mode === m.id ? 'on' : ''}" data-mode="${m.id}"
+      ${isHost ? '' : 'disabled'}>
+      <b>${m.name}</b><small>${m.desc}</small>
+    </button>`).join('') +
+    (isHost ? '' : '<p class="hint">Only the host can change this.</p>');
+}
+
 // ---------------------------------------------------------------------------
 // Screens: draft
 // ---------------------------------------------------------------------------
@@ -792,14 +878,22 @@ function pick(id) {
 }
 
 function renderDraft() {
+  const myTurn = !state.coopetition || state.draftTurn === state.id;
   $('#draftCards').classList.toggle('four', state.offers.length > 3);
+  $('#draftCards').classList.toggle('turnlocked', !myTurn);
   $('#draftCards').innerHTML = state.offers.map((o, i) => `
     <div class="ucard ${o.team ? 'team' : ''} ${o.rarity === 'contraband' ? 'contraband' : ''} ${state.picked ? 'chosen' : ''}" data-up="${o.id}">
       <span class="key">${i + 1}</span>
       <span class="rar r-${o.rarity}">${o.rarity.toUpperCase()}${o.team ? ' · CREW' : ''}${o.risk ? ' · RISK' : ''}</span>
       <b>${o.name}</b><p>${o.desc}</p>
     </div>`).join('');
-  $$('#draftCards .ucard').forEach(el => el.onclick = () => { if (!state.picked) pick(el.dataset.up); });
+  $$('#draftCards .ucard').forEach(el => el.onclick = () => { if (myTurn && !state.picked) pick(el.dataset.up); });
+  const chooser = state.roomPlayers.find(p => p.id === state.draftTurn)?.name || 'Next pilot';
+  $('#draftHint').textContent = state.coopetition
+    ? (myTurn
+      ? 'YOUR PICK — choose one refit. It will disappear for everyone else.'
+      : (state.draftTurn == null ? 'All pilots have chosen.' : `${chooser} chooses next. Chosen refits are exclusive.`))
+    : '';
   renderCrewPicks();
 }
 
@@ -807,7 +901,7 @@ function renderCrewPicks() {
   const ps = state.latest?.ps || [];
   $('#crewPicks').innerHTML = ps.map(p =>
     `<span style="border-color:${COLORS[p.c]}55;color:${p.pk ? COLORS[p.c] : '#7d90a8'}">
-      ${p.n} ${p.pk ? '✓ locked' : '…choosing'}</span>`).join('');
+      ${p.n} ${p.pk ? '✓ locked' : state.coopetition && p.i === state.draftTurn ? '★ choosing' : '…waiting'}</span>`).join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -913,11 +1007,15 @@ function drawShipPortrait(me) {
   renderer.glowLeft = Math.max(renderer.glowLeft, renderer.q.playerGlow);
   renderer.ctx = ctx;
   if (me.sq) renderer.drawSquadron({ ...me, h: me.a ? me.h : 0 }, col);
+  else if (me.s === 'lastlight') {
+    renderer.drawLastLightShield(me);
+    renderer.drawLastLight({ ...me, lh: 1 }, '#efff32');
+  }
   else renderer.drawHull(me.s || 'scout', col);
 
   // damage: clip to the hull so the mottling can never spill off the ship
   const frac = me.m > 0 ? 1 - me.h / me.m : 0;
-  if (frac > 0) {
+  if (frac > 0 && me.s !== 'lastlight') {
     const blots = (state.blots ||= hullBlotches(me.i || 1));
     const shown = Math.round(blots.length * frac);
     ctx.save();
@@ -1082,11 +1180,12 @@ function drawFlightStick(me) {
   ctx.restore();
   ctx.shadowBlur = 0;
 
-  // boost gauge — fills as the dash recharges, pulses once it is ready
+  // Boost gauge doubles as the Last Light's tactical-jump plotter.
   const cd = Math.max(0, me?.dc ?? 0);
   const cdm = me?.dcm || 1;
-  const charge = Math.max(0, Math.min(1, cdm > 0 ? 1 - cd / cdm : 1));
-  const ready = charge >= 1;
+  const tactical = me?.s === 'lastlight';
+  const charge = tactical ? (me?.jc || 0) : Math.max(0, Math.min(1, cdm > 0 ? 1 - cd / cdm : 1));
+  const ready = tactical ? cd <= 0 : charge >= 1;
   const pulse = ready ? 0.66 + 0.34 * Math.sin(performance.now() * 0.006) : 0;
 
   const gx = W - 42, gy = cy - 22, gw = 22, gh = 44;
@@ -1120,7 +1219,9 @@ function drawFlightStick(me) {
   ctx.fillStyle = ready
     ? `rgba(140,255,77,${(0.6 + 0.4 * pulse).toFixed(3)})`
     : 'rgba(140,255,77,.45)';
-  ctx.fillText(ready ? 'BOOST' : `${cd.toFixed(1)}s`, gx + gw / 2, gy + gh + 10);
+  ctx.fillText(tactical ? (!ready ? `${cd.toFixed(1)}s` : charge > 0 ? 'PLOT' : 'JUMP')
+    : ready ? 'BOOST' : `${cd.toFixed(1)}s`,
+    gx + gw / 2, gy + gh + 10);
 }
 
 /**
@@ -1321,6 +1422,25 @@ function updateHud(s) {
   if (!s || !panelsVisible()) return;
   const me = s.ps.find(p => p.i === state.id);
 
+  const race = $('#racePanel');
+  race?.classList.toggle('on', !!s.rc?.on);
+  if (s.rc?.on) {
+    const progress = x => Math.max(0, Math.min(100,
+      ((Math.max(1, x.lv) - 1) / (state.finalSector || 26)) * 100));
+    const label = x => `S${x.lv} · ${Math.max(0, x.li)} LIVES`;
+    setText('#raceOwnText', label(s.rc.own));
+    setText('#raceRivalText', label(s.rc.rival));
+    $('#raceOwnBar').style.width = `${progress(s.rc.own)}%`;
+    $('#raceRivalBar').style.width = `${progress(s.rc.rival)}%`;
+    const boss = s.rc.rival.boss;
+    setText('#raceDetail', boss
+      ? `RIVAL ${boss.n}: ${Math.ceil(boss.p * 100)}%`
+      : s.rc.rival.ph === 'starbase' ? 'RIVAL DOCKED AT STARBASE'
+        : s.rc.rival.ph === 'draft' ? 'RIVAL SELECTING A REFIT'
+          : s.rc.own.lv === s.rc.rival.lv ? 'CREWS RUNNING NECK AND NECK'
+            : s.rc.own.lv > s.rc.rival.lv ? 'YOUR CREW LEADS' : 'RIVAL CREW LEADS');
+  }
+
   setText('#hudSector', s.lv);
   if (hudLast.lives !== String(s.li)) {
     hudLast.lives = String(s.li);
@@ -1354,6 +1474,41 @@ function updateHud(s) {
     hudLast.shield = `${me.sh}/${me.shm}`;
     $('#hullShield').innerHTML = Array.from({ length: me.shm },
       (_, i) => `<i class="${i < me.sh ? 'on' : ''}"></i>`).join('');
+  }
+  // The portrait itself is the damage-control board: absent systems remain as
+  // red ghosts in their true location instead of becoming a list of names.
+  const light = $('#hullLight');
+  if (light) {
+    const on = me?.s === 'lastlight';
+    light.classList.toggle('on', on);
+    const lightKey = on ? `${me.ll}|${me.ld}|${me.lx}|${me.su > 0 ? 1 : 0}|${me.lm}|${me.a}|${me.h}/${me.m}|${me.lr}|${me.lb}|${me.sf?.length}` : '';
+    if (hudLast.light !== lightKey) {
+      hudLast.light = lightKey;
+      if (on) {
+        const active = (me.sf || []).reduce((n, f) => {
+          n[f[4] < 0 ? 0 : 1]++; return n;
+        }, [0, 0]);
+        const berths = [0, 1].map(side => Array.from({ length: 2 }, (_, i) => {
+          const ready = me.lr?.[side] || 0, rebuilding = me.lb?.[side] || 0;
+          const cls = i < ready ? 'ready' : i < ready + active[side]
+            ? 'sortie' : rebuilding ? 'rebuild' : 'empty';
+          return `<i class="${cls}"></i>`;
+        }).join('')).join('<span></span>');
+        light.innerHTML =
+          `<div class="lightcore"><span>FLAGSHIP CORE</span><b>${me.a ? 'ONLINE' : 'DARK'} · ${me.h}/${me.m} HP</b></div>` +
+          '<div class="lightparadox"><span>PARADOX</span><u><b></b></u><em></em></div>' +
+          '<div class="lightlegend"><i></i> RED GHOST · DESTROYED SYSTEM</div>' +
+          `<div class="lightberths"><b>SERAPH BAYS</b>${berths}</div>`;
+      } else light.innerHTML = '';
+    }
+    if (on) {
+      const paradox = Math.max(0, Math.min(100, me.px || 0));
+      const fill = light.querySelector('.lightparadox u b');
+      const num = light.querySelector('.lightparadox em');
+      if (fill) fill.style.width = `${paradox}%`;
+      if (num) num.textContent = `${paradox}%`;
+      light.classList.toggle('hot', paradox >= 85);
+    }
   }
   // carrier only: docked / flying / shot down, so you can read the deck
   const bayKey = me?.cap ? `${me.by}/${me.fg?.length ?? 0}/${me.lo}` : '';
@@ -1447,8 +1602,9 @@ function updateHud(s) {
         pips.innerHTML = Array.from({ length: CHOIR_GOLEMS },
           (_, i) => `<s class="${i < held ? 'on' : ''}"></s>`).join('');
       }
-      choir.querySelector('.chstill b').style.width =
-        `${Math.round(Math.min(1, (me.st || 0) / CHOIR_STILL) * 100)}%`;
+      const channel = choir.querySelector('.chstill');
+      channel.classList.toggle('requiem', me.cs === 2);
+      channel.querySelector('b').style.width = `${Math.round((me.cp || 0) * 100)}%`;
 
       // what she can actually afford this second
       const spend = choir.querySelectorAll('.chspend em');
@@ -1583,6 +1739,8 @@ function acceptContract(id) { send({ t: 'contract', id }); }
 function renderStarbase() {
   const sb = state.sb;
   if (!sb) return;
+  const locked = !!sb.locked;
+  $('#screen-starbase').classList.toggle('turnlocked', locked);
   $('#sbCores').textContent = sb.cores.toLocaleString();
   $('#sbMedals').textContent = sb.medals;
   $('#sbLives').textContent = sb.lives;
@@ -1649,16 +1807,23 @@ function renderStarbase() {
   }
 
   $$('#sbStock [data-buy], #sbServices [data-buy], #btnReroll').forEach(el =>
-    el.onclick = () => buy(el.dataset.buy));
+    el.onclick = () => { if (!locked) buy(el.dataset.buy); });
   $$('#sbContracts [data-contract]').forEach(el =>
-    el.onclick = () => acceptContract(el.dataset.contract));
+    el.onclick = () => { if (!locked) acceptContract(el.dataset.contract); });
 
   const me = (state.latest?.ps || []).find(p => p.i === state.id);
-  $('#sbHint').textContent = sb.bought.length
-    ? `Fitted this stop: ${sb.bought.map(b => b.name).join(', ')}`
-    : 'Shore leave. Spend your scrap — the shelves restock differently every time.';
-  $('#btnUndock').textContent = sb.ready ? 'STANDING BY…' : 'UNDOCK';
-  $('#btnUndock').classList.toggle('primary', !sb.ready);
+  const shopper = state.roomPlayers.find(p => p.id === sb.turn)?.name || 'Next pilot';
+  const bought = sb.bought.length ? ` Fitted this stop: ${sb.bought.map(b => b.name).join(', ')}.` : '';
+  $('#sbHint').textContent = sb.coopetition
+    ? (locked ? `${shopper} has the Starbase. Your turn is coming.${bought}` : `Your Starbase turn. Shop, then end shopping to pass control.${bought}`)
+    : (sb.bought.length
+      ? `Fitted this stop: ${sb.bought.map(b => b.name).join(', ')}`
+      : 'Shore leave. Spend your scrap — the shelves restock differently every time.');
+  $('#btnUndock').textContent = sb.coopetition
+    ? (sb.ready ? 'TURN COMPLETE' : locked ? `WAITING FOR ${shopper.toUpperCase()}` : 'END SHOPPING')
+    : (sb.ready ? 'STANDING BY…' : 'UNDOCK');
+  $('#btnUndock').disabled = locked || !!sb.ready;
+  $('#btnUndock').classList.toggle('primary', !locked && !sb.ready);
   renderSbCrew();
   if (me) $('#sbHint').title = `Hull ${sb.hull}/${sb.maxHull}`;
 }
@@ -1667,7 +1832,7 @@ function renderSbCrew() {
   const ps = state.latest?.ps || [];
   $('#sbCrew').innerHTML = ps.map(p =>
     `<span style="border-color:${COLORS[p.c]}55;color:${p.rd ? COLORS[p.c] : '#7d90a8'}">
-      ${p.n} ${p.rd ? '✓ undocked' : '…shopping'}</span>`).join('');
+      ${p.n} ${p.rd ? (state.sb?.coopetition ? '✓ done' : '✓ undocked') : state.sb?.coopetition && p.i === state.sb?.turn ? '★ shopping' : '…waiting'}</span>`).join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -1675,10 +1840,14 @@ function renderSbCrew() {
 // ---------------------------------------------------------------------------
 function renderEnd(st) {
   if (!st) return;
-  $('#endTitle').textContent = st.won ? 'COVENANT FULFILLED' : 'ALL HANDS LOST';
-  $('#endTitle').classList.toggle('won', !!st.won);
+  const raceWon = st.race?.won;
+  $('#endTitle').textContent = st.race
+    ? (raceWon ? 'THRONE CLAIMED' : 'RIVAL CLAIMED THE THRONE')
+    : st.won ? 'COVENANT FULFILLED' : 'ALL HANDS LOST';
+  $('#endTitle').classList.toggle('won', st.race ? !!raceWon : !!st.won);
   $('#endStats').innerHTML = `
     <div class="endrow"><span class="bigline">SECTOR ${st.level} · SCORE ${st.score.toLocaleString()} · ★ ${st.medals ?? 0} MEDAL${st.medals === 1 ? '' : 'S'} EARNED${st.contracts ? ` · ${st.contracts} CONTRACT${st.contracts === 1 ? '' : 'S'} FULFILLED` : ''}</span></div>
+    ${st.race ? `<div class="endrow"><span class="bigline">RIVAL SECTOR ${st.race.rivalLevel} · RIVAL SCORE ${st.race.rivalScore.toLocaleString()}</span></div>` : ''}
     ${st.players.map(p => `
       <div class="endrow">
         <i class="dot" style="color:${COLORS[p.colorIdx]}"></i>
@@ -1699,7 +1868,7 @@ audio.onTrack = (title, kind) => {
   el.classList.toggle('boss', kind === 'boss');
   el.classList.add('show');
   clearTimeout(npTimer);
-  npTimer = setTimeout(() => el.classList.remove('show'), 5200);
+  npTimer = setTimeout(() => el.classList.remove('show'), 8000);
 };
 
 // artwork dropped into "misc media" — the bar gets its own backdrop
@@ -1853,7 +2022,7 @@ $('#btnWipe').onclick = () => {
     clearTimeout(wipeArmed); wipeArmed = null;
     b.classList.remove('armed');
     b.textContent = 'RESET PROGRESS';
-    setText('#wipeHint', 'Clears every medal, unlock and ship for this callsign — start fresh.');
+    setText('#wipeHint', 'Clears every medal, unlock and ship saved in this browser — start fresh.');
     send({ t: 'wipe' });
     audio.play('click');
     return;
@@ -1865,7 +2034,7 @@ $('#btnWipe').onclick = () => {
     wipeArmed = null;
     b.classList.remove('armed');
     b.textContent = 'RESET PROGRESS';
-    setText('#wipeHint', 'Clears every medal, unlock and ship for this callsign — start fresh.');
+    setText('#wipeHint', 'Clears every medal, unlock and ship saved in this browser — start fresh.');
   }, 4000);
 };
 
@@ -1876,7 +2045,15 @@ $('#diffPick').onclick = e => {
   send({ t: 'difficulty', v: b.dataset.diff });
   audio.play('click');
 };
-$('#btnUndock').onclick = () => send({ t: 'sbready', v: !state.sb?.ready });
+$('#coopPick').onclick = e => {
+  const b = e.target.closest?.('[data-mode]');
+  if (!b || b.disabled || state.id !== state.host) return;
+  send({ t: 'mode', v: b.dataset.mode });
+  audio.play('click');
+};
+$('#btnUndock').onclick = () => {
+  if (!state.sb?.locked && !state.sb?.ready) send({ t: 'sbready', v: true });
+};
 $('#btnAgain').onclick = () => send({ t: 'start' });
 $('#btnEndLobby').onclick = () => { send({ t: 'toLobby' }); showScreen('screen-lobby'); };
 

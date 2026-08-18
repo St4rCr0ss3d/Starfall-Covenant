@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from './ws.js';
 
@@ -24,8 +25,9 @@ import { ACHIEVEMENTS, sanitiseAchievements } from './achievements.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
-const DATA = path.join(ROOT, 'data');
+const DATA = process.env.SC_DATA_DIR ? path.resolve(process.env.SC_DATA_DIR) : path.join(ROOT, 'data');
 const META_FILE = path.join(DATA, 'profiles.json');
+const META_BACKUP = `${META_FILE}.bak`;
 // Unlocks every hull and hands out medals to spend, for testing. Never on by
 // default, and never persisted — see getProfile().
 const SANDBOX = process.env.SC_SANDBOX === '1';
@@ -33,18 +35,74 @@ const SANDBOX = process.env.SC_SANDBOX === '1';
 const PORT = process.env.PORT || 3000;
 const TEST_HOOKS = process.env.SC_TEST_HOOKS === '1';
 
+// Point this at a public bucket/CDN directory containing the same filenames as
+// music/ to keep large audio transfers off the game server. The local folder
+// remains the catalogue, so all of the existing filename-based routing still
+// works and an unset/invalid value safely falls back to /music/.
+function externalMusicBase(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    url.hash = '';
+    url.search = '';
+    return url.toString().replace(/\/+$/, '');
+  } catch { return ''; }
+}
+const MUSIC_BASE_URL = externalMusicBase(process.env.SC_MUSIC_BASE_URL);
+if (process.env.SC_MUSIC_BASE_URL && !MUSIC_BASE_URL) {
+  console.warn('  · SC_MUSIC_BASE_URL must be an absolute http(s) URL; serving music locally');
+}
+
 // --- profile persistence ---------------------------------------------------
 // v2 moved the meta currency from cores to medals; older files are discarded.
 const PROFILE_VERSION = 4;   // v4 adds the achievement shelf
+const PROFILE_COOKIE_VERSION = 1;
+const PROFILE_ID_COOKIE = 'sc_pid';
+const PROFILE_DATA_COOKIE = 'sc_profile';
+const PROFILE_MAX_AGE = 60 * 60 * 24 * 365 * 2;
 let profiles = {};
+let primaryHealthy = false;
+fs.mkdirSync(DATA, { recursive: true });
+
+function loadProfileFile(file) {
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (raw?.v !== PROFILE_VERSION || !raw.players || typeof raw.players !== 'object') {
+    throw new Error('unsupported profile format');
+  }
+  return raw.players;
+}
+
 try {
-  fs.mkdirSync(DATA, { recursive: true });
-  const raw = JSON.parse(fs.readFileSync(META_FILE, 'utf8'));
-  if (raw?.v === PROFILE_VERSION && raw.players) profiles = raw.players;
-  else console.log('  · profiles from an older build discarded (economy reworked)');
-} catch { profiles = {}; }
+  profiles = loadProfileFile(META_FILE);
+  primaryHealthy = true;
+} catch (primaryError) {
+  try {
+    profiles = loadProfileFile(META_BACKUP);
+    console.warn(`  · recovered profiles from backup (${primaryError.message})`);
+  } catch (backupError) {
+    if (fs.existsSync(META_FILE) || fs.existsSync(META_BACKUP)) {
+      console.error(`  · profile store unreadable; preserving it and starting empty: ${primaryError.message}`);
+    }
+    profiles = {};
+  }
+}
 
 let saveTimer = null;
+let saveChain = Promise.resolve();
+async function saveProfilesNow() {
+  if (SANDBOX) return;
+  const body = JSON.stringify({ v: PROFILE_VERSION, players: profiles }, null, 2);
+  const temp = `${META_FILE}.${process.pid}.tmp`;
+  await fsp.writeFile(temp, body, 'utf8');
+  if (primaryHealthy) {
+    try { await fsp.copyFile(META_FILE, META_BACKUP); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+  await fsp.rename(temp, META_FILE);
+  primaryHealthy = true;
+}
+
 function saveProfiles() {
   // A sandbox session writes nothing. The unlock below is applied to the live
   // profile object, and this is where that would otherwise reach the disk —
@@ -53,25 +111,44 @@ function saveProfiles() {
   // which is the right trade for a workbench switch.
   if (SANDBOX) return;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    try { await fsp.writeFile(META_FILE, JSON.stringify({ v: PROFILE_VERSION, players: profiles }, null, 2)); }
-    catch (e) { console.error('profile save failed:', e.message); }
+  saveTimer = setTimeout(() => {
+    saveChain = saveChain.then(saveProfilesNow).catch(e => {
+      console.error('profile save failed:', e.message);
+    });
   }, 500);
 }
 
-function getProfile(name) {
-  const key = (name || 'pilot').trim().toLowerCase().slice(0, 24) || 'pilot';
+const pilotKey = name => String(name || 'pilot').trim().toLowerCase().slice(0, 24) || 'pilot';
+const cleanName = name => String(name || 'Pilot').slice(0, 16).replace(/[^\w \-.]/g, '') || 'Pilot';
+const validIds = (value, catalogue) => {
+  const allowed = new Set(catalogue.map(x => x.id));
+  return [...new Set(Array.isArray(value) ? value.filter(x => typeof x === 'string' && allowed.has(x)) : [])];
+};
+
+function normaliseProfile(value, fallbackName = 'Pilot') {
+  const raw = value && typeof value === 'object' ? value : {};
+  const unlocked = validIds(raw.unlocked, META_UPGRADES);
+  const ships = validIds(raw.ships, SHIPS);
+  for (const id of ['scout', 'bulwark']) if (!ships.includes(id)) ships.push(id);
+  return {
+    name: cleanName(raw.name || fallbackName),
+    medals: Math.max(0, Math.min(1e9, Number.isFinite(raw.medals) ? Math.floor(raw.medals) : 0)),
+    unlocked,
+    equipped: sanitiseLoadout(raw.equipped, unlocked),
+    ships,
+    best: Math.max(0, Math.min(FINAL_SECTOR, raw.best | 0)),
+    runs: Math.max(0, Math.min(1e9, raw.runs | 0)),
+    achievements: sanitiseAchievements(raw.achievements),
+  };
+}
+
+function getProfile(owner) {
+  const key = typeof owner === 'string' ? owner : owner.profileId;
+  const name = typeof owner === 'string' ? 'Pilot' : owner.name;
   if (!profiles[key]) {
-    profiles[key] = {
-      name: String(name).slice(0, 16), medals: 0,
-      unlocked: [], equipped: [], ships: ['scout', 'bulwark'], best: 0, runs: 0,
-      achievements: [],
-    };
+    profiles[key] = normaliseProfile(null, name);
   }
-  const p = profiles[key];
-  p.unlocked ||= []; p.ships ||= ['scout', 'bulwark']; p.medals ||= 0;
-  p.achievements = sanitiseAchievements(p.achievements);
-  p.equipped = sanitiseLoadout(p.equipped, p.unlocked);
+  const p = profiles[key] = normaliseProfile(profiles[key], name);
 
   // A workbench switch, off unless the environment asks for it. This mutates
   // the live profile — `saveProfiles()` refuses to write anything at all while
@@ -84,6 +161,52 @@ function getProfile(name) {
     p.medals = Math.max(p.medals, 40);
   }
   return p;
+}
+
+/** Recognise secret hulls earned before their cosmetic awards existed. */
+function backfillSecretShipAwards(prof) {
+  const pairs = [
+    ['reliquary', 'reliquary_unlocked'],
+    ['lastlight', 'lastlight_unlocked'],
+  ];
+  for (const [ship, award] of pairs) {
+    if (prof.ships.includes(ship) && !prof.achievements.includes(award)) {
+      prof.achievements.push(award);
+    }
+  }
+}
+
+function parseCookies(header = '') {
+  const out = {};
+  for (const part of String(header).split(';')) {
+    const at = part.indexOf('=');
+    if (at < 1) continue;
+    out[part.slice(0, at).trim()] = part.slice(at + 1).trim();
+  }
+  return out;
+}
+
+function decodeProfileCookie(value) {
+  if (!value || value.length > 3800) return null;
+  try {
+    const text = Buffer.from(value.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+    const data = JSON.parse(text);
+    return data?.v === PROFILE_COOKIE_VERSION ? normaliseProfile(data.p) : null;
+  } catch { return null; }
+}
+
+function requestProfileId(req, res = null) {
+  const cookies = parseCookies(req.headers.cookie);
+  let id = cookies[PROFILE_ID_COOKIE];
+  if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id || '')) {
+    id = crypto.randomUUID();
+    if (res) {
+      const forwardedHttps = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+      const secure = forwardedHttps || req.socket.encrypted ? '; Secure' : '';
+      res.setHeader('Set-Cookie', `${PROFILE_ID_COOKIE}=${id}; Path=/; Max-Age=${PROFILE_MAX_AGE}; HttpOnly; SameSite=Lax${secure}`);
+    }
+  }
+  return { id, cookieProfile: decodeProfileCookie(cookies[PROFILE_DATA_COOKIE]) };
 }
 
 // --- static file server ----------------------------------------------------
@@ -125,7 +248,7 @@ async function listTracks() {
   const audio = files
     .filter(f => AUDIO_EXT.has(path.extname(f).toLowerCase()))
     .sort((a, b) => a.localeCompare(b));
-  const url = f => `/music/${encodeURIComponent(f)}`;
+  const url = f => `${MUSIC_BASE_URL || '/music'}/${encodeURIComponent(f)}`;
   const nameOf = f => path.parse(f).name;
 
   const menu = audio.find(f => /^menu\b/i.test(nameOf(f))) || null;
@@ -216,6 +339,7 @@ async function sendFile(req, res, file) {
 
 const server = http.createServer(async (req, res) => {
   try {
+    requestProfileId(req, res);
     const url = new URL(req.url, 'http://x');
     let p = decodeURIComponent(url.pathname);
 
@@ -251,7 +375,14 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ server });
+function sameOriginUpgrade(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // native clients and the integration harness
+  try { return new URL(origin).host.toLowerCase() === String(req.headers.host || '').toLowerCase(); }
+  catch { return false; }
+}
+
+const wss = new WebSocketServer({ server, verifyClient: sameOriginUpgrade });
 
 // --- rooms -----------------------------------------------------------------
 const rooms = new Map(); // code -> room
@@ -268,15 +399,83 @@ function createRoom() {
   const room = {
     code: makeCode(),
     game: new Game(),
-    dropped: new Map(),   // callsign -> a seat held open for a reconnect
+    games: null,
+    mode: 'standard',
+    teamOf: new Map(),
+    raceWinner: null,
+    raceSettled: false,
+    dropped: new Map(),   // browser profile id -> a seat held open for a reconnect
     clients: new Set(),
     hostId: null,
     lastPhase: PHASE.LOBBY,
+    lastDraftTurn: null,
     frame: 0,
     idle: 0,
   };
   rooms.set(room.code, room);
   return room;
+}
+
+const terminalPhase = ph => ph === PHASE.GAME_OVER || ph === PHASE.VICTORY;
+const raceActive = room => !!room?.games;
+const roomGames = room => room?.games || (room?.game ? [room.game] : []);
+const roomPlayers = room => roomGames(room).flatMap(g => [...g.players.values()]);
+function gameFor(room, id) {
+  if (!room) return null;
+  if (!raceActive(room)) return room.game;
+  const team = room.teamOf.get(id);
+  if (team != null) return room.games[team] || null;
+  return room.games.find(g => g.players.has(id)) || null;
+}
+const clientsFor = (room, team = null) => [...room.clients].filter(c =>
+  team == null || room.teamOf.get(c.id) === team);
+
+function sendRoomState(room) {
+  for (const c of room.clients) send(c.ws, lobbyState(room, c));
+}
+
+/** Split the lobby into two independently simulated crews on one shared seed. */
+function startRace(room) {
+  const roster = roomPlayers(room).sort((a, b) => a.id - b.id);
+  if (roster.length !== 2 && roster.length !== 4) return false;
+  const seed = crypto.randomInt(1, 0x7fffffff);
+  const diff = roomGames(room)[0]?.diff?.id || room.game.diff.id;
+  const games = [new Game({ seed, difficulty: diff }), new Game({ seed, difficulty: diff })];
+  room.teamOf.clear();
+  roster.forEach((old, i) => {
+    const team = i % 2;
+    const p = games[team].addPlayer(old.id, old.name, old.shipId, old.meta, old.colorIdx);
+    p.profileId = old.profileId;
+    room.teamOf.set(p.id, team);
+  });
+  room.games = games;
+  room.raceWinner = null;
+  room.raceSettled = false;
+  room.lastPhases = [null, null];
+  room.lastDraftTurns = [null, null];
+  room.frame = 0; room.snapAt = 0;
+  for (const g of games) g.startRun();
+  return true;
+}
+
+/** Collapse paired race simulations back into one ordinary lobby roster. */
+function returnToLobby(room) {
+  const roster = roomPlayers(room);
+  const diff = roomGames(room)[0]?.diff?.id || room.game.diff.id;
+  const lobby = new Game({ difficulty: diff });
+  lobby.coopetition = room.mode === 'coopetition';
+  for (const old of roster) {
+    const p = lobby.addPlayer(old.id, old.name, old.shipId, old.meta, old.colorIdx);
+    p.profileId = old.profileId;
+    p.ready = false;
+  }
+  room.game = lobby;
+  room.games = null;
+  room.teamOf.clear();
+  room.raceWinner = null;
+  room.raceSettled = false;
+  room.lastPhase = PHASE.LOBBY;
+  room.lastDraftTurn = null;
 }
 
 let nextClientId = 1;
@@ -285,19 +484,25 @@ let nextClientId = 1;
  * Write an achievement to a profile and tell that client. Cosmetic, so it never
  * touches medals or unlocks — it just records that the thing happened.
  */
-function grant(client, id) {
-  const prof = getProfile(client.name);
+function grantProfile(owner, id, client = null) {
+  const prof = getProfile(owner);
   if (prof.achievements.includes(id)) return false;
   prof.achievements.push(id);
   saveProfiles();
-  send(client.ws, { t: 'profile', profile: prof });
-  send(client.ws, { t: 'achieved', id });
+  if (client) {
+    send(client.ws, { t: 'profile', profile: prof });
+    send(client.ws, { t: 'achieved', id });
+  }
   return true;
+}
+
+function grant(client, id) {
+  return grantProfile(client, id, client);
 }
 
 /** Owning every permanent unlock is about your own shelf, so it is personal. */
 function checkCollector(client) {
-  const prof = getProfile(client.name);
+  const prof = getProfile(client);
   if (META_UPGRADES.every(m => prof.unlocked.includes(m.id))) grant(client, 'collector');
 }
 
@@ -309,34 +514,61 @@ function broadcast(room, obj) {
   for (const c of room.clients) if (c.ws.readyState === 1) c.ws.send(s);
 }
 
-function lobbyState(room) {
+function lobbyState(room, client = null) {
+  const own = client ? gameFor(room, client.id) : roomGames(room)[0];
+  const roster = roomPlayers(room).sort((a, b) => a.id - b.id);
   return {
     t: 'room',
     code: room.code,
     host: room.hostId,
-    phase: room.game.phase,
-    level: room.game.level,
-    difficulty: room.game.diff.id,
+    phase: own?.phase || PHASE.LOBBY,
+    level: own?.level || 0,
+    difficulty: (own || room.game).diff.id,
+    mode: room.mode,
+    coopetition: room.mode === 'coopetition',
     difficulties: DIFFICULTIES.map(d => ({ id: d.id, name: d.name, desc: d.desc })),
-    players: [...room.game.players.values()].map(p => ({
+    players: roster.map((p, i) => ({
       id: p.id, name: p.name, ship: p.shipId, color: p.colorIdx,
-      ready: p.ready, medals: getProfile(p.name).medals,
-      owned: getProfile(p.name).ships, equipped: getProfile(p.name).equipped,
+      team: room.mode === 'race' ? (raceActive(room) ? room.teamOf.get(p.id) : i % 2) : null,
+      ready: p.ready, medals: getProfile(p.profileId).medals,
+      owned: getProfile(p.profileId).ships, equipped: getProfile(p.profileId).equipped,
     })),
   };
 }
 
 /** Cores are shared, so every buy re-pushes the shop to the whole crew. */
 function pushStarbase(room) {
-  if (!room || room.game.phase !== PHASE.STARBASE) return;
+  if (!room) return;
   for (const c of room.clients) {
-    const p = room.game.players.get(c.id);
-    if (p) send(c.ws, { t: 'starbase', state: room.game.starbaseState(p) });
+    const g = gameFor(room, c.id);
+    if (g?.phase !== PHASE.STARBASE) continue;
+    const p = g.players.get(c.id);
+    if (p) send(c.ws, { t: 'starbase', state: g.starbaseState(p) });
+  }
+}
+
+/** A shared draft changes after every pick, so send each pilot their current view. */
+function pushDraft(room) {
+  if (!room) return;
+  for (const c of room.clients) {
+    const g = gameFor(room, c.id);
+    if (g?.phase !== PHASE.DRAFT) continue;
+    room.lastDraftTurn = g.coopetition ? (g.draftOrder[0] ?? null) : null;
+    const picked = Object.fromEntries([...g.players.values()].map(p => [p.id, p.picked]));
+    const p = g.players.get(c.id);
+    if (!p) continue;
+    send(c.ws, {
+      t: 'draft', offers: p.offers || [], timer: g.phaseTimer,
+      coopetition: !!g.coopetition,
+      turn: g.coopetition ? (g.draftOrder[0] ?? null) : null,
+      order: g.coopetition ? [...g.draftOrder] : [],
+      picked,
+    });
   }
 }
 
 function freeColor(room) {
-  const used = new Set([...room.game.players.values()].map(p => p.colorIdx));
+  const used = new Set(roomPlayers(room).map(p => p.colorIdx));
   for (let i = 0; i < PLAYER_COLORS.length; i++) if (!used.has(i)) return i;
   return 0;
 }
@@ -344,13 +576,11 @@ function freeColor(room) {
 // A dropped pilot keeps their run for a few minutes. Losing a 40-minute build
 // to one flaky moment on the wifi is the worst thing that can happen in a
 // co-op session, and it costs almost nothing to hold the seat open.
-const RECONNECT_GRACE_MS = 3 * 60 * 1000;
-const pilotKey = name => String(name || 'pilot').trim().toLowerCase().slice(0, 24) || 'pilot';
-
+const RECONNECT_GRACE_MS = Math.max(100,
+  Number(process.env.SC_RECONNECT_GRACE_MS) || 3 * 60 * 1000);
 /** Is this room in the middle of a run, as opposed to sitting in the lobby? */
 function runLive(room) {
-  const ph = room.game.phase;
-  return ph !== PHASE.LOBBY && ph !== PHASE.GAME_OVER && ph !== PHASE.VICTORY;
+  return roomGames(room).some(g => g.phase !== PHASE.LOBBY && !terminalPhase(g.phase));
 }
 
 /** Forget seats nobody came back to. */
@@ -362,39 +592,60 @@ function sweepDropped(room) {
 }
 
 function joinRoom(client, room) {
-  if (room.game.players.size >= MAX_PLAYERS) { send(client.ws, { t: 'err', m: 'Room is full (4 max).' }); return; }
-  if (room.game.phase !== PHASE.LOBBY && room.game.phase !== PHASE.GAME_OVER && room.game.phase !== PHASE.VICTORY) {
+  if (roomPlayers(room).length >= MAX_PLAYERS) { send(client.ws, { t: 'err', m: 'Room is full (4 max).' }); return; }
+  if (runLive(room)) {
     // late join: drop straight in as a live pilot
   }
   client.room = room;
   room.clients.add(client);
-  const prof = getProfile(client.name);
+  const prof = getProfile(client);
 
-  // Same callsign, same run, still inside the grace window? Put them back in
+  if ([...room.clients].some(c => c !== client && c.profileId === client.profileId)) {
+    room.clients.delete(client);
+    client.room = null;
+    send(client.ws, { t: 'err', m: 'This browser is already aboard that crew.' });
+    return;
+  }
+
+  // Same browser identity, same run, still inside the grace window? Put them back in
   // the seat they left — hull, refits, charges, escorts, score and all.
   sweepDropped(room);
-  const seat = room.dropped.get(pilotKey(client.name));
+  const seat = room.dropped.get(client.profileId);
   let p;
   if (seat && runLive(room)) {
-    room.dropped.delete(pilotKey(client.name));
+    room.dropped.delete(client.profileId);
     p = seat.p;
     p.id = client.id;
     p.input = { l: 0, r: 0, u: 0, d: 0, f: 0, dash: 0 };
     // their old colour may have been handed out while they were away
-    if ([...room.game.players.values()].some(q => q.colorIdx === p.colorIdx)) {
+    if (roomPlayers(room).some(q => q.colorIdx === p.colorIdx)) {
       p.colorIdx = freeColor(room);
     }
-    room.game.players.set(client.id, p);
+    if (raceActive(room)) {
+      room.teamOf.set(client.id, seat.team);
+      room.games[seat.team].players.set(client.id, p);
+    } else room.game.players.set(client.id, p);
     client.ship = p.shipId;
     send(client.ws, { t: 'err', m: `Welcome back — your run was held for you.` });
   } else {
+    if (raceActive(room) && runLive(room)) {
+      room.clients.delete(client);
+      client.room = null;
+      send(client.ws, { t: 'err', m: 'The Throne Race is already underway.' });
+      return;
+    }
     p = room.game.addPlayer(client.id, client.name, client.ship,
       loadoutFlags(prof.equipped), freeColor(room));
   }
+  p.profileId = client.profileId;
   p.ready = false;
+  if (seat && runLive(room)) gameFor(room, client.id)?.restorePlayerTurn(client.id);
   if (room.hostId == null) room.hostId = client.id;
   send(client.ws, { t: 'joined', code: room.code, id: client.id });
-  broadcast(room, lobbyState(room));
+  sendRoomState(room);
+  const joinedGame = gameFor(room, client.id);
+  if (joinedGame?.phase === PHASE.DRAFT) pushDraft(room);
+  else if (joinedGame?.phase === PHASE.STARBASE) pushStarbase(room);
 }
 
 function leaveRoom(client, { keepSeat = false } = {}) {
@@ -402,11 +653,13 @@ function leaveRoom(client, { keepSeat = false } = {}) {
   if (!room) return;
   room.clients.delete(client);
   // a dropped link holds the seat; deliberately leaving gives it up
-  const p = room.game.players.get(client.id);
+  const g = gameFor(room, client.id);
+  const p = g?.players.get(client.id);
   if (keepSeat && p && runLive(room)) {
-    room.dropped.set(pilotKey(client.name), { at: Date.now(), p });
+    room.dropped.set(client.profileId, { at: Date.now(), p, team: room.teamOf.get(client.id) });
   }
-  room.game.removePlayer(client.id);
+  g?.removePlayer(client.id);
+  room.teamOf.delete(client.id);
   client.room = null;
   if (room.hostId === client.id) {
     const first = [...room.clients][0];
@@ -415,11 +668,24 @@ function leaveRoom(client, { keepSeat = false } = {}) {
   sweepDropped(room);
   // keep an empty room alive only while somebody still has a seat waiting
   if (room.clients.size === 0 && room.dropped.size === 0) rooms.delete(room.code);
-  else if (room.clients.size > 0) broadcast(room, lobbyState(room));
+  else if (room.clients.size > 0) {
+    if (roomGames(room).some(x => x.phase === PHASE.DRAFT)) pushDraft(room);
+    else if (roomGames(room).some(x => x.phase === PHASE.STARBASE)) pushStarbase(room);
+    else sendRoomState(room);
+  }
 }
 
-wss.on('connection', ws => {
-  const client = { id: nextClientId++, ws, name: 'Pilot', ship: 'scout', room: null };
+wss.on('connection', (ws, req) => {
+  const session = requestProfileId(req);
+  const client = {
+    id: nextClientId++, ws, name: 'Pilot', ship: 'scout', room: null,
+    profileId: session.id, cookieProfile: session.cookieProfile, profileFresh: !profiles[session.id],
+    msgAt: Date.now(), msgCount: 0,
+  };
+  if (client.cookieProfile) {
+    profiles[client.profileId] = normaliseProfile(client.cookieProfile);
+    client.profileFresh = false;
+  }
   send(ws, {
     t: 'welcome', id: client.id,
     achievements: ACHIEVEMENTS,
@@ -427,6 +693,8 @@ wss.on('connection', ws => {
       id: s.id, name: s.name, blurb: s.blurb, cost: s.unlockCost, base: s.base,
       ability: ABILITIES[s.ability] || null,
       secret: !!s.secret,
+      secretCover: s.secretCover || null,
+      secretColor: s.secretColor || null,
     })),
     metaUpgrades: META_UPGRADES,
     loadoutSlots: LOADOUT_SLOTS,
@@ -438,15 +706,26 @@ wss.on('connection', ws => {
   });
 
   ws.on('message', raw => {
+    if (Buffer.byteLength(raw) > 64 * 1024) { ws.close(1009); return; }
+    const now = Date.now();
+    if (now - (client.msgAt || 0) >= 1000) { client.msgAt = now; client.msgCount = 0; }
+    if (++client.msgCount > 240) { ws.close(1008); return; }
     let m;
     try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.t !== 'string') return;
     const room = client.room;
-    const g = room?.game;
+    const g = gameFor(room, client.id);
 
     switch (m.t) {
       case 'hello': {
-        client.name = String(m.name || 'Pilot').slice(0, 16).replace(/[^\w \-.]/g, '') || 'Pilot';
-        const prof = getProfile(client.name);
+        client.name = cleanName(m.name);
+        // One-time migration from the old callsign-keyed store. Callsigns are
+        // display-only after this point; the browser cookie owns the profile.
+        const legacy = profiles[pilotKey(client.name)];
+        if (client.profileFresh && legacy) profiles[client.profileId] = normaliseProfile(legacy, client.name);
+        client.profileFresh = false;
+        const prof = getProfile(client);
+        backfillSecretShipAwards(prof);
         prof.name = client.name;
         client.ship = prof.ships.includes(m.ship) ? m.ship : 'scout';
         send(ws, { t: 'profile', profile: prof });
@@ -467,18 +746,18 @@ wss.on('connection', ws => {
       }
       case 'leave': leaveRoom(client); break;
       case 'ship': {
-        const prof = getProfile(client.name);
+        const prof = getProfile(client);
         if (!prof.ships.includes(m.id)) { send(ws, { t: 'err', m: 'Ship not unlocked.' }); break; }
         client.ship = m.id;
         if (g && g.phase === PHASE.LOBBY) {
           const p = g.players.get(client.id);
           if (p) p.shipId = m.id;
-          broadcast(room, lobbyState(room));
+          sendRoomState(room);
         }
         break;
       }
       case 'buyship': {
-        const prof = getProfile(client.name);
+        const prof = getProfile(client);
         const s = shipById(m.id);
         if (!s || prof.ships.includes(s.id)) break;
         if (prof.medals < s.unlockCost) { send(ws, { t: 'err', m: `Need ${s.unlockCost} medals.` }); break; }
@@ -486,11 +765,11 @@ wss.on('connection', ws => {
         saveProfiles();
         send(ws, { t: 'profile', profile: prof });
         checkCollector(client);            // that may have been the last one
-        if (room) broadcast(room, lobbyState(room));
+        if (room) sendRoomState(room);
         break;
       }
       case 'buymeta': {
-        const prof = getProfile(client.name);
+        const prof = getProfile(client);
         const u = metaById(m.id);
         if (!u) break;
         if (prof.unlocked.includes(u.id)) { send(ws, { t: 'err', m: 'Already unlocked.' }); break; }
@@ -502,11 +781,11 @@ wss.on('connection', ws => {
         saveProfiles();
         send(ws, { t: 'profile', profile: prof });
         checkCollector(client);            // that may have been the last one
-        if (room) broadcast(room, lobbyState(room));
+        if (room) sendRoomState(room);
         break;
       }
       case 'equip': {
-        const prof = getProfile(client.name);
+        const prof = getProfile(client);
         const id = m.id;
         if (!metaById(id) || !prof.unlocked.includes(id)) break;
         const i = prof.equipped.indexOf(id);
@@ -519,7 +798,7 @@ wss.on('connection', ws => {
         saveProfiles();
         send(ws, { t: 'profile', profile: prof });
         checkCollector(client);            // that may have been the last one
-        if (room) broadcast(room, lobbyState(room));
+        if (room) sendRoomState(room);
         break;
       }
       // --- starbase ---------------------------------------------------
@@ -545,7 +824,7 @@ wss.on('connection', ws => {
         if (!g) break;
         const p = g.players.get(client.id);
         if (p) p.ready = !!m.v;
-        broadcast(room, lobbyState(room));
+        sendRoomState(room);
         break;
       }
       // only the host sets the difficulty, and only before a run is underway
@@ -553,14 +832,31 @@ wss.on('connection', ws => {
         if (!g || client.id !== room.hostId) break;
         if (g.phase !== PHASE.LOBBY && g.phase !== PHASE.GAME_OVER && g.phase !== PHASE.VICTORY) break;
         g.diff = difficultyOf(m.v);
-        broadcast(room, lobbyState(room));
+        sendRoomState(room);
         break;
       }
-      // Wipe this callsign's meta progress. Deliberately only reachable from
+      // Coopetition makes between-sector choices exclusive and kill-ordered.
+      case 'coopetition': {
+        if (!g || client.id !== room.hostId) break;
+        if (g.phase !== PHASE.LOBBY && g.phase !== PHASE.GAME_OVER && g.phase !== PHASE.VICTORY) break;
+        room.mode = m.v ? 'coopetition' : 'standard';
+        room.game.coopetition = !!m.v;
+        sendRoomState(room);
+        break;
+      }
+      case 'mode': {
+        if (!g || client.id !== room.hostId || g.phase !== PHASE.LOBBY) break;
+        const mode = ['standard', 'coopetition', 'race'].includes(m.v) ? m.v : 'standard';
+        room.mode = mode;
+        room.game.coopetition = mode === 'coopetition';
+        sendRoomState(room);
+        break;
+      }
+      // Wipe this browser profile's meta progress. Deliberately only reachable from
       // the title screen, so nobody can reset out from under a live crew.
       case 'wipe': {
         if (g && g.phase !== PHASE.LOBBY && g.phase !== PHASE.GAME_OVER && g.phase !== PHASE.VICTORY) break;
-        const prof = getProfile(client.name);
+        const prof = getProfile(client);
         prof.medals = 0;
         prof.unlocked = [];
         prof.equipped = [];
@@ -572,7 +868,7 @@ wss.on('connection', ws => {
         if (g) {
           const p = g.players.get(client.id);
           if (p) { p.shipId = 'scout'; p.meta = {}; }
-          broadcast(room, lobbyState(room));
+          sendRoomState(room);
         }
         send(client.ws, { t: 'profile', profile: prof });
         send(client.ws, { t: 'err', m: 'Progress reset — every medal and unlock is gone.' });
@@ -580,16 +876,27 @@ wss.on('connection', ws => {
       }
       case 'start': {
         if (!g || client.id !== room.hostId) break;
-        if (g.phase !== PHASE.LOBBY && g.phase !== PHASE.GAME_OVER && g.phase !== PHASE.VICTORY) break;
-        for (const p of g.players.values()) {
-          const prof = getProfile(p.name);
+        if (roomGames(room).some(x => x.phase !== PHASE.LOBBY && !terminalPhase(x.phase))) break;
+        for (const p of roomPlayers(room)) {
+          const prof = getProfile(p.profileId);
           p.meta = loadoutFlags(prof.equipped);
           p.shipId = prof.ships.includes(p.shipId) ? p.shipId : 'scout';
         }
         room.dropped.clear();
-        g.startRun();
-        room.lastPhase = null;
-        broadcast(room, { t: 'runstart', level: g.level });
+        if (room.mode === 'race') {
+          if (!startRace(room)) {
+            send(client.ws, { t: 'err', m: 'A Throne Race needs exactly two or four pilots.' });
+            break;
+          }
+          sendRoomState(room);
+          broadcast(room, { t: 'runstart', level: 1, race: 1 });
+        } else {
+          const launch = room.game;
+          launch.coopetition = room.mode === 'coopetition';
+          launch.startRun();
+          room.lastPhase = null;
+          broadcast(room, { t: 'runstart', level: launch.level });
+        }
         break;
       }
       case 'input': {
@@ -605,22 +912,19 @@ wss.on('connection', ws => {
       }
       case 'ability': {
         if (!g) break;
-        g.useAbility(client.id);
+        if (m.held === 0 || m.held === 1) g.setAbilityHeld(client.id, !!m.held);
+        else g.useAbility(client.id);       // tolerate clients from before hold-to-channel
         break;
       }
       case 'pick': {
         if (!g) break;
-        g.choose(client.id, m.id);
-        broadcast(room, { t: 'draftsync', picked: Object.fromEntries([...g.players.values()].map(p => [p.id, p.picked])) });
+        if (g.choose(client.id, m.id)) pushDraft(room);
         break;
       }
       case 'toLobby': {
         if (!g || client.id !== room.hostId) break;
-        g.phase = PHASE.LOBBY;
-        g.enemies.length = 0; g.pbullets.length = 0; g.ebullets.length = 0; g.pickups.length = 0;
-        for (const p of g.players.values()) p.ready = false;
-        room.lastPhase = PHASE.LOBBY;
-        broadcast(room, lobbyState(room));
+        returnToLobby(room);
+        sendRoomState(room);
         break;
       }
       // Test-only hooks. Disabled unless SC_TEST_HOOKS=1 is set in the
@@ -636,6 +940,16 @@ wss.on('connection', ws => {
             g.enemies.splice(i, 1);
           }
         } else if (m.op === 'cores') g.cores = Math.max(0, m.v | 0);
+        else if (m.op === 'wipe') {
+          g.lives = 0;
+          for (const p of g.players.values()) { p.alive = false; p.out = true; }
+          g.phase = PHASE.GAME_OVER;
+          g.finish(false);
+        } else if (m.op === 'win') {
+          g.level = FINAL_SECTOR;
+          g.phase = PHASE.VICTORY;
+          g.finish(true);
+        }
         break;
       }
       case 'ping': send(ws, { t: 'pong', ts: m.ts }); break;
@@ -646,13 +960,79 @@ wss.on('connection', ws => {
   ws.on('error', () => {});
 });
 
+function bankRun(room, g, recipients) {
+  const atTheThrone = g.phase === PHASE.GAME_OVER && g.level >= FINAL_SECTOR;
+  const lastDawn = g.phase === PHASE.VICTORY && g.level >= FINAL_SECTOR && g.lives === 0;
+  for (const p of g.players.values()) {
+    const prof = getProfile(p.profileId);
+    prof.medals += g.medals;
+    prof.runs = (prof.runs || 0) + 1;
+    prof.best = Math.max(prof.best || 0, g.level);
+    const c = recipients.find(x => x.id === p.id);
+    if (atTheThrone && !prof.ships.includes('reliquary')) {
+      prof.ships.push('reliquary');
+      if (c) send(c.ws, { t: 'secret', ship: 'reliquary' });
+      grantProfile(p.profileId, 'reliquary_unlocked', c);
+    }
+    if (lastDawn && !prof.ships.includes('lastlight')) {
+      prof.ships.push('lastlight');
+      if (c) send(c.ws, { t: 'secret', ship: 'lastlight' });
+      grantProfile(p.profileId, 'lastlight_unlocked', c);
+    }
+  }
+}
+
+function raceProgress(g) {
+  const boss = (g.bossRef && g.enemies.includes(g.bossRef))
+    ? g.bossRef : g.enemies.find(e => e.isBoss && !e.decoy);
+  const bar = boss ? g.bossBar(boss) : null;
+  return {
+    lv: g.level, ph: g.phase, li: g.lives, sc: g.score,
+    boss: bar ? { n: bar.n, p: bar.m > 0 ? Math.max(0, bar.h / bar.m) : 0 } : null,
+  };
+}
+
+function finishRace(room, winner) {
+  if (room.raceSettled) return;
+  room.raceWinner = winner;
+  room.raceSettled = true;
+  for (let team = 0; team < 2; team++) {
+    const g = room.games[team];
+    if (team !== winner && !g.runOver) {
+      g.phase = PHASE.GAME_OVER;
+      g.finish(false);
+      g.banner = 'THE RIVAL CREW CLAIMED THE THRONE';
+    }
+    g.finalStats ||= { won: team === winner, level: g.level, score: g.score,
+      cores: g.cores, medals: g.medals, contracts: g.contractsDone, players: [] };
+    g.finalStats.race = {
+      won: team === winner, team,
+      rivalLevel: room.games[1 - team].level,
+      rivalScore: room.games[1 - team].score,
+    };
+    const recipients = clientsFor(room, team);
+    bankRun(room, g, recipients);
+    if (team === winner) {
+      for (const p of g.players.values()) {
+        const c = recipients.find(x => x.id === p.id);
+        grantProfile(p.profileId, 'throne_race', c);
+      }
+    }
+    for (const c of recipients) {
+      send(c.ws, { t: 'end', stats: g.finalStats, host: room.hostId });
+      send(c.ws, { t: 'profile', profile: getProfile(c) });
+    }
+  }
+  saveProfiles();
+}
+
 // --- global tick -----------------------------------------------------------
 const dt = TICK_MS / 1000;
 const MAX_CATCHUP = 5;             // steps per callback; past this we have lost time
 let last = Date.now();
 let acc = 0;                       // real milliseconds owed to the simulation
 
-setInterval(() => {
+const tickTimer = setInterval(() => {
   const now = Date.now();
 
   // An accumulator, because `Math.round((now - last) / TICK_MS)` threw away the
@@ -671,58 +1051,85 @@ setInterval(() => {
   if (steps === 0) return;
 
   for (const room of rooms.values()) {
-    const g = room.game;
-    for (let i = 0; i < steps; i++) g.step(dt);
+    sweepDropped(room);
+    if (room.clients.size === 0) {
+      if (room.dropped.size === 0) rooms.delete(room.code);
+      // A held reconnect seat freezes with the laptop that left it. Simulating
+      // an empty battle wastes CPU and could kill the run before anyone returns.
+      continue;
+    }
+    const games = roomGames(room);
+    for (const g of games) for (let i = 0; i < steps; i++) g.step(dt);
+
+    if (raceActive(room) && room.raceWinner == null) {
+      for (let team = 0; team < games.length; team++) {
+        const g = games[team];
+        if (g.phase !== PHASE.GAME_OVER) continue;
+        const checkpoint = Math.max(0, Math.floor((g.level - 1) / 5) * 5);
+        g.recoverRace(checkpoint);
+        for (const c of clientsFor(room, team)) send(c.ws, {
+          t: 'racewipe', sector: checkpoint + 1,
+          m: `CREW WIPED — returning to Sector ${checkpoint + 1}`,
+        });
+      }
+      const winner = games.findIndex(g => g.phase === PHASE.VICTORY);
+      if (winner >= 0) finishRace(room, winner);
+    }
+
+    for (let team = 0; team < games.length; team++) {
+      const g = games[team];
+      const recipients = raceActive(room) ? clientsFor(room, team) : [...room.clients];
+      const priorPhase = raceActive(room) ? room.lastPhases[team] : room.lastPhase;
+      const priorTurn = raceActive(room) ? room.lastDraftTurns[team] : room.lastDraftTurn;
+
+    // A timed-out coopetition pick advances inside the simulation rather than
+    // through a websocket message, so explicitly publish that new turn.
+    const draftTurn = g.coopetition && g.phase === PHASE.DRAFT
+      ? (g.draftOrder[0] ?? null) : null;
+    if (g.phase === PHASE.DRAFT && g.phase === priorPhase && draftTurn !== priorTurn) {
+      pushDraft(room);
+    }
 
     // phase transition notifications
-    if (g.phase !== room.lastPhase) {
+    if (g.phase !== priorPhase) {
       if (g.phase === PHASE.DRAFT) {
-        for (const c of room.clients) {
-          const p = g.players.get(c.id);
-          send(c.ws, { t: 'draft', offers: p?.offers || [], timer: g.phaseTimer });
-        }
+        pushDraft(room);
       }
       if (g.phase === PHASE.STARBASE) pushStarbase(room);
-      if (g.phase === PHASE.GAME_OVER || g.phase === PHASE.VICTORY) {
+      if (!raceActive(room) && terminalPhase(g.phase)) {
         // medals are the take-home currency — one per boss felled
         // Something follows you back. Reaching the Throne and losing there is
         // the only way the Reliquary is ever handed out — a defeat that pays,
         // and one nobody can stumble into early.
-        const atTheThrone = g.phase === PHASE.GAME_OVER && g.level >= FINAL_SECTOR;
-        for (const p of g.players.values()) {
-          const prof = getProfile(p.name);
-          prof.medals += g.medals;
-          prof.runs = (prof.runs || 0) + 1;
-          prof.best = Math.max(prof.best || 0, g.level);
-          if (atTheThrone && !prof.ships.includes('reliquary')) {
-            prof.ships.push('reliquary');
-            const c = room.clients.find(x => x.id === p.id);
-            if (c) send(c.ws, { t: 'secret', ship: 'reliquary' });
-          }
-        }
+        bankRun(room, g, [...room.clients]);
         saveProfiles();
         broadcast(room, { t: 'end', stats: g.finalStats, host: room.hostId });
-        for (const c of room.clients) send(c.ws, { t: 'profile', profile: getProfile(c.name) });
+        for (const c of room.clients) send(c.ws, { t: 'profile', profile: getProfile(c) });
       }
-      room.lastPhase = g.phase;
+      if (raceActive(room)) room.lastPhases[team] = g.phase;
+      else room.lastPhase = g.phase;
     }
+    if (raceActive(room)) room.lastDraftTurns[team] = draftTurn;
+    else room.lastDraftTurn = draftTurn;
 
     // the crew shares lives and scrap, so it shares credit — an achievement
     // earned by anyone is written to every profile in the room
     for (const ev of g.events) {
       if (ev.t !== 'achieve') continue;
-      for (const c of room.clients) grant(c, ev.id);
+      for (const c of recipients) grant(c, ev.id);
     }
 
     // a pilot's refit list only changes on a draft or a purchase, so push it
     // when it does rather than paying for it in every snapshot
-    for (const c of room.clients) {
+    for (const c of recipients) {
       const p = g.players.get(c.id);
       if (!p) continue;
       if (c.refits !== p.upgradeList.length) {
         c.refits = p.upgradeList.length;
         send(c.ws, { t: 'refits', list: p.upgradeList });
       }
+    }
+
     }
 
     // Counted in simulation steps, not in callbacks. `setInterval` slips under
@@ -732,9 +1139,18 @@ setInterval(() => {
     // late frame also delayed the snapshot: the sim stayed on time while the
     // picture of it arrived at 14Hz instead of 20, which reads as input lag.
     room.frame += steps;
-    if (room.frame - (room.snapAt || 0) >= SNAPSHOT_EVERY && g.phase !== PHASE.LOBBY) {
+    if (room.frame - (room.snapAt || 0) >= SNAPSHOT_EVERY && games.some(g => g.phase !== PHASE.LOBBY)) {
       room.snapAt = room.frame;
-      broadcast(room, { t: 's', s: g.snapshot() });
+      for (let team = 0; team < games.length; team++) {
+        const g = games[team];
+        const snap = g.snapshot();
+        if (raceActive(room)) snap.rc = {
+          on: 1, team, winner: room.raceWinner,
+          own: raceProgress(g), rival: raceProgress(games[1 - team]),
+        };
+        const recipients = raceActive(room) ? clientsFor(room, team) : [...room.clients];
+        for (const c of recipients) send(c.ws, { t: 's', s: snap });
+      }
     }
   }
 }, TICK_MS);
@@ -748,5 +1164,25 @@ server.listen(PORT, () => {
   console.log(`  ├ you        http://localhost:${PORT}`);
   for (const ip of lan) console.log(`  ├ same wifi  http://${ip}:${PORT}`);
   console.log(`  └ over the internet:  npx localtunnel --port ${PORT}`);
+  if (MUSIC_BASE_URL) console.log(`  · music      ${MUSIC_BASE_URL}`);
   console.log('\n  Create a crew, share the 4-letter code, launch.\n');
 });
+
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  clearInterval(tickTimer);
+  clearTimeout(saveTimer);
+  try {
+    await saveChain;
+    await saveProfilesNow();
+  } catch (e) {
+    console.error('final profile save failed:', e.message);
+  }
+  wss.close();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref?.();
+}
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);

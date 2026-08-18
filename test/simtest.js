@@ -6,6 +6,9 @@
 // ---------------------------------------------------------------------------
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { connectWS } from '../server/ws.js';
 import { TICK_MS, SNAPSHOT_EVERY } from '../server/constants.js';
@@ -13,6 +16,7 @@ import { TICK_MS, SNAPSHOT_EVERY } from '../server/constants.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const PORT = 3599;
+const TEST_DATA = await fs.mkdtemp(path.join(os.tmpdir(), 'starfall-test-'));
 
 const results = [];
 const ok = (name, cond, extra = '') => {
@@ -24,7 +28,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 console.log('\nSTARFALL COVENANT — network tests\n');
 
 const srv = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], {
-  env: { ...process.env, PORT: String(PORT), SC_TEST_HOOKS: '1' },
+  env: {
+    ...process.env, PORT: String(PORT), SC_TEST_HOOKS: '1', SC_DATA_DIR: TEST_DATA,
+    SC_RECONNECT_GRACE_MS: '1200',
+    SC_MUSIC_BASE_URL: 'https://music.example.test/starfall/',
+  },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverErr = '';
@@ -37,6 +45,8 @@ await sleep(800);
   const r = await fetch(`http://127.0.0.1:${PORT}/`);
   const html = await r.text();
   ok('serves index.html over HTTP', r.ok && html.includes('STARFALL'));
+  ok('the browser receives a persistent profile identity cookie',
+    /sc_pid=[0-9a-f-]+/i.test(r.headers.get('set-cookie') || ''));
   const js = await fetch(`http://127.0.0.1:${PORT}/client.js`);
   ok('serves the client bundle with a JS mime type',
     js.ok && (js.headers.get('content-type') || '').includes('javascript'));
@@ -44,6 +54,19 @@ await sleep(800);
   ok('unknown paths 404 instead of crashing', miss.status === 404);
   const esc = await fetch(`http://127.0.0.1:${PORT}/../server/index.js`);
   ok('path traversal is blocked', esc.status === 404 || esc.status === 403);
+}
+
+// A hostile webpage must not be able to drive a running localhost session.
+{
+  const rejected = await new Promise(resolve => {
+    const bad = connectWS(`ws://127.0.0.1:${PORT}/`, {
+      headers: { Origin: 'https://evil.example' },
+    });
+    bad.once('open', () => resolve(false));
+    bad.once('error', () => resolve(true));
+    setTimeout(() => resolve(true), 500);
+  });
+  ok('cross-origin WebSocket upgrades are rejected', rejected);
 }
 
 // --- artwork ---------------------------------------------------------------
@@ -69,6 +92,12 @@ await sleep(800);
   const r = await fetch(`http://127.0.0.1:${PORT}/api/tracks`);
   const tracks = await r.json();
   ok('track manifest is served', r.ok && Array.isArray(tracks.game));
+  const everyTrackUrl = [tracks.menu, ...(tracks.starbase || []),
+    ...Object.values(tracks.bosses || {}), tracks.bossSpare,
+    ...tracks.game.map(t => t.url)].filter(Boolean);
+  ok('an external music base sends clients directly to the audio host',
+    everyTrackUrl.length > 0 && everyTrackUrl.every(u =>
+      u.startsWith('https://music.example.test/starfall/')));
   ok('Menu.mp3 is identified as the lobby theme',
     /menu/i.test(tracks.menu || ''), tracks.menu || 'none');
   ok('the remaining files form the gameplay playlist',
@@ -95,7 +124,11 @@ await sleep(800);
     !tracks.game.some(t => /starbase/i.test(t.title)));
 
   if (tracks.menu) {
-    const head = await fetch(`http://127.0.0.1:${PORT}${tracks.menu}`, { method: 'HEAD' });
+    // The external manifest moves real client traffic off this process. Keep
+    // checking the local fallback route independently so development remains
+    // self-contained when SC_MUSIC_BASE_URL is unset.
+    const localMenu = `/music/${tracks.menu.split('/').pop()}`;
+    const head = await fetch(`http://127.0.0.1:${PORT}${localMenu}`, { method: 'HEAD' });
     ok('music is served with an audio mime type',
       (head.headers.get('content-type') || '').startsWith('audio/'), head.headers.get('content-type'));
     ok('music advertises range support for seeking',
@@ -103,7 +136,7 @@ await sleep(800);
     ok('music is cacheable so it is not re-downloaded each run',
       /max-age/.test(head.headers.get('cache-control') || ''));
 
-    const part = await fetch(`http://127.0.0.1:${PORT}${tracks.menu}`, { headers: { Range: 'bytes=0-1023' } });
+    const part = await fetch(`http://127.0.0.1:${PORT}${localMenu}`, { headers: { Range: 'bytes=0-1023' } });
     const buf = await part.arrayBuffer();
     ok('a byte range request returns exactly that range',
       part.status === 206 && buf.byteLength === 1024, `${part.status} / ${buf.byteLength}b`);
@@ -115,9 +148,10 @@ await sleep(800);
 
 // --- bot pilots ------------------------------------------------------------
 class Bot {
-  constructor(name) {
+  constructor(name, cookie = `sc_pid=${crypto.randomUUID()}`) {
     this.name = name;
-    this.ws = connectWS(`ws://127.0.0.1:${PORT}/`);
+    this.cookie = cookie;
+    this.ws = connectWS(`ws://127.0.0.1:${PORT}/`, { headers: { Cookie: cookie } });
     this.id = null; this.snap = null; this.code = null;
     this.drafts = 0; this.maxLevel = 0; this.sawEnemies = false;
     this.errors = []; this.profile = null;
@@ -139,7 +173,8 @@ class Bot {
       case 'achieved': (this.awards ||= []).push(m.id); break;
       case 'joined': this.code = m.code; break;
       case 'room': this.host = m.host; this.roomPlayers = m.players;
-        this.difficulty = m.difficulty; this.difficulties = m.difficulties; break;
+        this.difficulty = m.difficulty; this.difficulties = m.difficulties;
+        this.coopetition = m.coopetition; this.mode = m.mode; break;
       case 's':
         if (this.snapTimes) this.snapTimes.push(Date.now());
         if (this.snapTicks) this.snapTicks.push([Date.now(), m.s.k]);
@@ -154,6 +189,7 @@ class Bot {
         this.sbVisits = (this.sbVisits || 0) + 1;
         break;
       case 'end': this.end = m.stats; break;
+      case 'racewipe': this.raceWipe = m; break;
       case 'err': this.errors.push(m.m); break;
     }
   }
@@ -252,7 +288,19 @@ ok('a junk difficulty falls back rather than breaking the room',
 bots[0].send({ t: 'difficulty', v: 'hard' });
 await sleep(200);
 
-// resetting progress wipes the callsign back to a fresh profile
+// coopetition is also a host-only lobby rule; leave this run in Standard mode
+// so the long network simulation continues to cover the original path.
+bots[1].send({ t: 'coopetition', v: true });
+await sleep(150);
+ok('a non-host cannot enable coopetition', bots.every(b => !b.coopetition));
+bots[0].send({ t: 'coopetition', v: true });
+await sleep(150);
+ok('the host can enable coopetition for the whole lobby', bots.every(b => b.coopetition));
+bots[0].send({ t: 'coopetition', v: false });
+await sleep(150);
+ok('the host can return the lobby to Standard rules', bots.every(b => !b.coopetition));
+
+// resetting progress wipes this browser profile back to fresh
 {
   const b = bots[2];
   b.profile = null;
@@ -299,7 +347,7 @@ ok('score and cores tracked live', (s?.sc || 0) > 0 && (s?.co || 0) > 0, `score=
 ok('snapshots include every pilot', s?.ps.length === 3);
 
 const bytes = JSON.stringify(s).length;
-ok('snapshot payload stays lean at 30Hz', bytes < 40000, `${bytes} bytes/snapshot`);
+ok('snapshot payload stays lean at 20Hz', bytes < 40000, `${bytes} bytes/snapshot`);
 
 // --- resilience ------------------------------------------------------------
 // --- the starbase over the wire -------------------------------------------
@@ -419,8 +467,8 @@ ok('snapshot payload stays lean at 30Hz', bytes < 40000, `${bytes} bytes/snapsho
   ok('a dropped pilot leaves the sim', (bots[0].snap?.ps.length ?? 0) === 2,
     `${bots[0].snap?.ps.length} pilots remain`);
 
-  // same callsign comes back to the same room
-  const back = new Bot('Charlie');
+  // the same browser identity comes back to the same room
+  const back = new Bot('Charlie', bots[2].cookie);
   await back.ready;
   back.send({ t: 'join', code: bots[0].code });
   await sleep(700);
@@ -437,13 +485,14 @@ ok('snapshot payload stays lean at 30Hz', bytes < 40000, `${bytes} bytes/snapsho
   ok('every pilot still has their own colour',
     new Set((bots[0].snap?.ps || []).map(p => p.c)).size === (bots[0].snap?.ps.length ?? 0));
 
-  // a second reconnect must not resurrect a seat that was already claimed
-  const again = new Bot('Charlie');
+  // a second tab with the same browser identity must not duplicate the pilot
+  const again = new Bot('Charlie', bots[2].cookie);
   await again.ready;
   again.send({ t: 'join', code: bots[0].code });
   await sleep(600);
-  ok('a stale seat is not handed out twice',
-    (bots[0].snap?.ps.length ?? 0) === 4, `${bots[0].snap?.ps.length} pilots`);
+  ok('a browser identity cannot occupy two seats in one crew',
+    (bots[0].snap?.ps.length ?? 0) === 3 && again.errors.some(e => /already aboard/i.test(e)),
+    `${bots[0].snap?.ps.length} pilots`);
   again.ws.close();
   await sleep(300);
   bots[2] = back;
@@ -457,20 +506,42 @@ bots[0].send({ t: 'contract' });
 bots[0].send({ t: 'ability' });          // no charges loaded — must be a no-op
 bots[0].send({ t: 'buy', id: 'svc:charge' });
 bots[0].ws.send('this is not json');
+bots[0].ws.send('null');
+bots[0].ws.send('[]');
 await sleep(300);
 ok('malformed messages do not kill the server', bots[0].snap != null);
 ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), serverErr.slice(0, 200));
 
+// A completely empty live room freezes for reconnect, then expires without
+// requiring another join/leave event to wake its cleanup path.
+{
+  const lone = new Bot(`Gone-${Date.now()}`);
+  await lone.ready;
+  lone.send({ t: 'create' });
+  await sleep(150);
+  const abandoned = lone.code;
+  lone.send({ t: 'start' });
+  await sleep(150);
+  lone.ws.close();
+  await sleep(1500);
+  const probe = new Bot(`Probe-${Date.now()}`);
+  await probe.ready;
+  probe.send({ t: 'join', code: abandoned });
+  await sleep(250);
+  ok('an abandoned reconnect room expires on its own',
+    probe.errors.some(e => /no room/i.test(e)));
+  probe.ws.close();
+}
+
 // --- awards are shared by the whole crew ---------------------------------
 {
   ok('the catalogue arrives on the welcome',
-    (bots[0].achCatalogue || []).length >= 9 &&
+    (bots[0].achCatalogue || []).length >= 12 &&
     bots[0].achCatalogue.every(a => a.id && a.name && a.desc),
     `${(bots[0].achCatalogue || []).length} awards`);
 
-  // Profiles persist to disk, so a callsign used before may already hold the
-  // award and `grant` would (correctly) do nothing. Fresh names guarantee we
-  // are measuring the transition rather than a leftover.
+  // Fresh cookie identities guarantee we are measuring the transition rather
+  // than state left by another bot in this server process.
   const stamp = Date.now().toString(36);
   const fresh = [new Bot(`Ach1-${stamp}`), new Bot(`Ach2-${stamp}`)];
   await Promise.all(fresh.map(b => b.ready));
@@ -479,7 +550,7 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
   fresh[1].send({ t: 'join', code: fresh[0].code });
   await sleep(400);
 
-  ok('a fresh callsign starts with an empty shelf',
+  ok('a fresh browser profile starts with an empty shelf',
     fresh.every(b => (b.profile?.achievements || []).length === 0),
     fresh.map(b => JSON.stringify(b.profile?.achievements)).join(' '));
 
@@ -553,6 +624,58 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
 // --- the Bulwark's barrier, over a real socket ------------------------------
 // This is the layer that let the bug through: the in-process tests drove
 // `setInput` directly, so nobody noticed the server was whitelisting input
+// --- Throne Race ----------------------------------------------------------
+{
+  const racers = ['Aurora', 'Borealis', 'Comet', 'Dusk'].map(n => new Bot(`Race-${n}`));
+  await Promise.all(racers.map(b => b.ready));
+  racers[0].send({ t: 'create' });
+  await sleep(250);
+  for (let i = 1; i < racers.length; i++) racers[i].send({ t: 'join', code: racers[0].code });
+  await sleep(400);
+
+  racers[1].send({ t: 'mode', v: 'race' });
+  await sleep(150);
+  ok('only the host can select Throne Race', racers.every(b => b.mode !== 'race'));
+  racers[0].send({ t: 'mode', v: 'race' });
+  await sleep(250);
+  ok('Throne Race is published to the whole lobby', racers.every(b => b.mode === 'race'));
+  ok('the lobby balances four pilots into two alternating crews', racers.every(b => {
+    const me = b.roomPlayers?.find(p => p.id === b.id);
+    return me?.team === racers.indexOf(b) % 2;
+  }));
+
+  racers[0].send({ t: 'start' });
+  await sleep(700);
+  ok('each racer receives a crew-local simulation and rival progress', racers.every(b =>
+    b.snap?.rc?.on === 1 && b.snap.ps.length === 2));
+  ok('opposing pilots never enter the local combat snapshot', racers.every((b, i) =>
+    b.snap.ps.every(p => (racers.findIndex(r => r.id === p.i) % 2) === i % 2)));
+
+  racers[0].send({ t: 'debug', op: 'sector', n: 7 });
+  await sleep(350);
+  ok('the two race crews advance independently',
+    racers[0].snap?.lv === 7 && racers[2].snap?.lv === 7 &&
+    racers[1].snap?.lv === 1 && racers[3].snap?.lv === 1);
+
+  racers[0].send({ t: 'debug', op: 'wipe' });
+  await sleep(400);
+  ok('a race wipe returns only that crew to its latest boss checkpoint',
+    racers[0].raceWipe?.sector === 6 && racers[2].raceWipe?.sector === 6 &&
+    !racers[1].raceWipe && !racers[3].raceWipe && racers[0].snap?.lv === 6);
+
+  racers[0].send({ t: 'debug', op: 'win' });
+  await sleep(350);
+  ok('the first Emperor victory ends both sides of the race', racers.every(b => b.end?.race));
+  ok('the winning and losing crews receive opposite results',
+    racers[0].end?.race?.won && racers[2].end?.race?.won &&
+    !racers[1].end?.race?.won && !racers[3].end?.race?.won);
+  ok('only the winning crew earns the Throne Race award',
+    [racers[0], racers[2]].every(b => b.profile?.achievements?.includes('throne_race')) &&
+    [racers[1], racers[3]].every(b => !b.profile?.achievements?.includes('throne_race')));
+  racers.forEach(b => { try { b.ws.close(); } catch {} });
+  await sleep(200);
+}
+
 // fields and dropping the held-ability key on the floor. Anything a key can do
 // has to be proved from the far side of the wire.
 {
@@ -597,8 +720,13 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
 clearInterval(ai);
 bots.forEach(b => { try { b.ws.close(); } catch {} });
 await sleep(200);
+const exited = new Promise(resolve => srv.once('exit', resolve));
 srv.kill();
-await sleep(300);
+await exited;
+const persisted = JSON.parse(await fs.readFile(path.join(TEST_DATA, 'profiles.json'), 'utf8'));
+ok('the isolated profile store is valid after graceful shutdown',
+  persisted.v === 4 && Object.keys(persisted.players || {}).every(k => /^[0-9a-f-]{36}$/i.test(k)));
+await fs.rm(TEST_DATA, { recursive: true, force: true });
 
 const failed = results.filter(r => !r.pass);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed\n`);

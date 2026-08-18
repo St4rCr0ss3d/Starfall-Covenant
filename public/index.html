@@ -13,6 +13,12 @@
 <div id="app">
   <!-- ================= LEFT HUD: chart + ability ================= -->
   <aside class="hud" id="hud-left">
+    <section class="hudblock racepanel" id="racePanel">
+      <h4>THRONE RACE</h4>
+      <div class="racecrew own"><span>YOUR CREW</span><b id="raceOwnText"></b><i><u id="raceOwnBar"></u></i></div>
+      <div class="racecrew rival"><span>RIVAL CREW</span><b id="raceRivalText"></b><i><u id="raceRivalBar"></u></i></div>
+      <small id="raceDetail"></small>
+    </section>
     <section class="hudblock">
       <h4>SECTOR CHART</h4>
       <canvas id="mapCanvas" width="190" height="340"></canvas>
@@ -49,6 +55,7 @@
       <div class="hullmox" id="hullMox"></div>
       <div class="hullrail" id="hullRail"></div>
       <div class="hullchoir" id="hullChoir"></div>
+      <div class="hulllight" id="hullLight"></div>
     </section>
 
     <section class="hudblock readout">
@@ -203,7 +210,7 @@
         </div>
         <div class="wipe">
           <button class="btn tiny danger" id="btnWipe">RESET PROGRESS</button>
-          <small id="wipeHint">Clears every medal, unlock and ship for this callsign — start fresh.</small>
+          <small id="wipeHint">Clears every medal, unlock and ship saved in this browser — start fresh.</small>
         </div>
       </div>
       <p class="conn" id="connStatus">connecting…</p>
@@ -216,8 +223,16 @@
       <h2>CREW ASSEMBLY</h2>
       <div class="codebig">CODE <b id="roomCode">----</b><button class="btn tiny" id="btnCopy">COPY</button></div>
       <div class="crew" id="crewList"></div>
-      <h3>DIFFICULTY</h3>
-      <div class="diffpick" id="diffPick"></div>
+      <div class="lobbyrules">
+        <div class="rulegroup">
+          <h3>DIFFICULTY</h3>
+          <div class="diffpick" id="diffPick"></div>
+        </div>
+        <div class="rulegroup">
+          <h3>GAME TYPE</h3>
+          <div class="diffpick modepick" id="coopPick"></div>
+        </div>
+      </div>
       <h3>YOUR SHIP</h3>
       <div class="grid small" id="lobbyShips"></div>
       <h3>LOADOUT <span class="slotcount" id="lobbySlots">0/2</span></h3>
@@ -234,6 +249,7 @@
   <section class="screen" id="screen-draft">
     <div class="draftwrap">
       <h2>SELECT AN UPGRADE <small id="draftTimer"></small></h2>
+      <p class="hint turnhint" id="draftHint"></p>
       <div class="cards" id="draftCards"></div>
       <div class="crewpicks" id="crewPicks"></div>
     </div>

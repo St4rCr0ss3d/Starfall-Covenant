@@ -98,9 +98,17 @@ const ATK = {
 
   /** Free-floating mines that detonate into a burst. */
   mines(g, b, { n = 3 } = {}) {
+    const alive = g.alivePlayers();
     for (let i = 0; i < n; i++) {
-      const ang = Math.PI / 2 + (g.rng() - 0.5) * 1.6;
-      g.spawnEnemyBullet(b.x, b.y, ang, 120 + g.rng() * 60, BULLET_KIND.MINE, { fuse: 1.6 + g.rng() * 1.2 });
+      const target = alive.length ? alive[(g.rng() * alive.length) | 0] : null;
+      const ang = target
+        ? Math.atan2(target.y - b.y, target.x - b.x) + (g.rng() - 0.5) * 0.35
+        : Math.PI / 2 + (g.rng() - 0.5) * 1.2;
+      g.spawnEnemyBullet(b.x, b.y, ang, 100 + g.rng() * 50, BULLET_KIND.MINE, {
+        fuse: 6 + g.rng() * 2,
+        target: target?.id,
+        source: b.id,
+      });
     }
     g.emit('mine', { x: b.x, y: b.y });
   },

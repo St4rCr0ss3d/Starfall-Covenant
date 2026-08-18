@@ -1,6 +1,5 @@
-// Shared world constants. Kept in one place so the client can mirror them.
-export const WORLD_W = 1280;
-export const WORLD_H = 800;
+// Shared wire values live in a browser-loadable module.
+export { WORLD_W, WORLD_H, PLAYER_BAND_TOP } from '../public/protocol.js';
 
 // Players are confined to the lower band of the field (Galaga-style).
 // Pilots have the whole arena. This used to pen them into the bottom 42% of
@@ -9,8 +8,6 @@ export const WORLD_H = 800;
 // of a screen, and a Bulwark holding a lane for the crew wants to choose which
 // lane. It is the same 34px margin the bottom edge has, so the field is
 // symmetric rather than one-sided.
-export const PLAYER_BAND_TOP = 34;
-
 export const TICK_HZ = 60;
 export const TICK_MS = 1000 / TICK_HZ;
 // Broadcast at 20Hz. Everything positional on the client is interpolated on a
@@ -72,6 +69,8 @@ export const ENEMY_KIND = {
   CANTOR: 8,      // support — buffs the fire rate and aggression of nearby allies
   BASTION: 9,     // heavy long-range artillery, late sectors only
   PRAETORIAN: 10, // the Preator's elite guard
+  SPLITTER: 11,   // early rank-and-file hull that breaks into two weak minions
+  MINE_LAYER: 12, // late back-row ranged hull that seeds drifting mines
 };
 
 // Enemy projectile flavours (drives size, colour and behaviour on the client).

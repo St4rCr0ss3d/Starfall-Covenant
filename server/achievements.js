@@ -2,10 +2,9 @@
 // Achievements. Purely cosmetic — they unlock nothing and cost nothing, they
 // are just a record of what a callsign has done.
 //
-// Almost all of them are **crew-wide**: the Covenant shares lives and scrap, so
-// it shares credit too. If anyone lands the killing blow on the Emperor, every
-// pilot in the room gets it. The one exception is `collector`, which is about a
-// single profile's own shelf and cannot be earned on someone else's back.
+// Most of them are **crew-wide**: the Covenant shares lives and scrap, so it
+// shares credit too. Awards tied to one pilot's permanent profile (their
+// collection and secret hull unlocks) are explicitly marked personal.
 // ---------------------------------------------------------------------------
 
 export const ACHIEVEMENTS = [
@@ -32,6 +31,20 @@ export const ACHIEVEMENTS = [
   {
     id: 'collector', name: 'Nothing Left to Buy',
     desc: 'Own every permanent unlock in the hangar',
+    personal: true,
+  },
+  {
+    id: 'throne_race', name: 'First to the Throne',
+    desc: 'Win a Throne Race',
+  },
+  {
+    id: 'reliquary_unlocked', name: 'Something Followed You Back',
+    desc: 'Unlock the Reliquary',
+    personal: true,
+  },
+  {
+    id: 'lastlight_unlocked', name: 'The Sun Remembers',
+    desc: 'Unlock The Last Light',
     personal: true,
   },
 ];

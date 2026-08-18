@@ -1,14 +1,15 @@
 // ---------------------------------------------------------------------------
 // Neon-vector renderer. Everything is drawn in code — no image assets.
 // ---------------------------------------------------------------------------
-export const WORLD_W = 1280, WORLD_H = 800;
+import { WORLD_W, WORLD_H, HUD_MECHANICS, LAST_LIGHT_PARTS } from './protocol.js';
+export { WORLD_W, WORLD_H } from './protocol.js';
 const TAU = Math.PI * 2;
 
 export const COLORS = ['#3df5ff', '#ff4dd8', '#8cff4d', '#ffb020'];
 //                     grunt      weaver     tank       shooter    elite      boss       minion
 const ENEMY_COLOR = ['#ff5a5a', '#ff9f43', '#c86bff', '#ffe14d', '#ff2fa0', '#ff3860', '#ff8b5a',
-  //                 warder     cantor     bastion    praetorian
-  '#4dffd0', '#b4ff4d', '#ff7043', '#ffd166'];
+  //                 warder     cantor     bastion    praetorian splitter mine layer
+  '#4dffd0', '#b4ff4d', '#ff7043', '#ffd166', '#7d8cff', '#ffb347'];
 
 const BOSS_COLOR = {
   warden: '#ff2fa0', preator: '#ff8a3d', vizier: '#a86bff', emperor: '#ffd23d',
@@ -26,6 +27,7 @@ export const SCENE_NAMES = {
 const ABILITY_LABEL = {
   freeze: 'STASIS WASH', aegis: 'ARC BARRIER',
   lance: 'LANCE VOLLEY', weave: 'WEAVE OF LIFE',
+  sunrise: 'SECOND SUNRISE',
 };
 
 // --- ship silhouettes ------------------------------------------------------
@@ -109,12 +111,21 @@ export const HULLS = {
     ],
     flame: [-4, 12, 4],
   },
-  golem: {                                  // a cacophony of wreckage, walking
-    body: [[0, -12], [8, -8], [12, 0], [9, 9], [0, 12], [-9, 9], [-12, 0], [-8, -8]],
+  lastlight: {                              // only the miserable surviving core
+    body: [[0, -13], [7, -5], [6, 9], [0, 14], [-6, 9], [-7, -5]],
+    detail: [[[0, -10], [0, 10]], [[-5, 2], [5, 2]]],
+    flame: [-3, 11, 3],
+  },
+  golem: {                                  // a broad wreck-guardian with a coffin chest
+    body: [[-4, -16], [4, -16], [7, -11], [15, -9], [18, -3], [14, 2], [13, 11],
+      [7, 15], [3, 8], [-3, 8], [-7, 15], [-13, 11], [-14, 2], [-18, -3], [-15, -9], [-7, -11]],
     detail: [
-      [[-6, -5], [6, 5]], [[6, -5], [-6, 5]],
-      [[-9, 2], [9, 2]],
+      [[-5, -10], [5, -10], [7, 3], [0, 8], [-7, 3], [-5, -10]],
+      [[-15, -7], [-8, -2]], [[15, -7], [8, -2]],
+      [[-12, 5], [-7, 12]], [[12, 5], [7, 12]],
+      [[0, -8], [0, 5]],
     ],
+    scale: 0.9,
   },
   fighter: {                                // a Vanguard interceptor — a dart
     body: [[0, -11], [6, 2], [10, 7], [3, 6], [0, 10], [-3, 6], [-10, 7], [-6, 2]],
@@ -130,6 +141,7 @@ export const HULLS = {
  */
 const REACH = {};
 export function hullReach(shipId) {
+  if (shipId === 'lastlight') return 68;
   if (REACH[shipId] !== undefined) return REACH[shipId];
   const h = HULLS[shipId] || HULLS.scout;
   let m = 0;
@@ -141,10 +153,11 @@ export function hullReach(shipId) {
 }
 
 // mirrors SNARE.r in server/ships.js (a test asserts they match)
-const SNARE_R = 210;
+const SNARE_R = HUD_MECHANICS.snareRadius;
+const LAST_LIGHT_BEACON_R = HUD_MECHANICS.lastLightBeaconRadius;
 
 // mirrors RAIL.rangeSpan in server/ships.js (a test asserts they match)
-const RAIL_SPAN = WORLD_H * 0.82;
+const RAIL_SPAN = HUD_MECHANICS.railSpan;
 
 /** `#rrggbb` plus an alpha, for the one place that needs a gradient of a hull colour. */
 function hexA(hex, a) {
@@ -154,18 +167,18 @@ function hexA(hex, a) {
 }
 
 // mirrors SHRINE.r in server/ships.js (a test asserts they match)
-const SHRINE_R = 300;
+const SHRINE_R = HUD_MECHANICS.shrineRadius;
 
 // mirrors ARC in server/ships.js (a test asserts they match)
-const ARC_SPREAD = Math.PI * 0.86;
-const ARC_FACING = -Math.PI / 2;
-const ARC_RMIN = 54;
-const ARC_RMAX = 116;
+const ARC_SPREAD = HUD_MECHANICS.arcSpread;
+const ARC_FACING = HUD_MECHANICS.arcFacing;
+const ARC_RMIN = HUD_MECHANICS.arcRMin;
+const ARC_RMAX = HUD_MECHANICS.arcRMax;
 
 // mirrors SQUAD in server/ships.js (a test asserts they match)
-const SQUAD_STEP_X = 17;
-const SQUAD_STEP_Y = 13;
-const SQUAD_SHIP_W = 14;   // one lad, wingtip to wingtip, per the hitbox maths
+const SQUAD_STEP_X = HUD_MECHANICS.squadStepX;
+const SQUAD_STEP_Y = HUD_MECHANICS.squadStepY;
+const SQUAD_SHIP_W = HUD_MECHANICS.squadShipW;
 
 /** Half the width of a hull, in hull units — used to size the V correctly. */
 export function hullHalfWidth(shipId) {
@@ -413,10 +426,10 @@ export class Renderer {
         case 'shrine': this.ring(e.x, e.y, '#a86bff', SHRINE_R, 0.7); this.shake = Math.max(this.shake, 8); break;
         case 'shrineoff': this.ring(e.x, e.y, '#a86bff', 60, 0.4); break;
         case 'nochoir': this.burst(e.x, e.y, '#7a6bff', 4, 60, 0.25, 1.4); break;
-        case 'shatter':
-          this.ring(e.x, e.y, '#d9b3ff', 190, 0.5);
-          this.burst(e.x, e.y, '#a86bff', 30, 300, 0.7, 3);
-          this.shake = Math.max(this.shake, 10);
+        case 'requiemcharge':
+          this.ring(e.x, e.y, '#f15cff', 96, 0.65);
+          this.burst(e.x, e.y, '#d9b3ff', 18, 190, 0.7, 2.2);
+          this.shake = Math.max(this.shake, 7);
           break;
         case 'amalgam': this.burst(e.x, e.y, '#a86bff', 8, 130, 0.35, 2); break;
         case 'spent': this.burst(e.x, e.y, COLORS[e.c] || '#3df5ff', 2, 40, 0.22, 1.1); break;
@@ -690,6 +703,42 @@ export class Renderer {
     }
   }
 
+  /** A salvage sigil shared by both of the Reliquary's vulnerable channels. */
+  drawReliquaryChannel(mode, progress, col) {
+    if (!mode) return;
+    const ctx = this.ctx;
+    const hot = mode === 2;
+    const ink = hot ? '#f15cff' : '#a86bff';
+    const k = Math.max(0, Math.min(1, progress || 0));
+    const spin = this.t * (hot ? 1.8 : 1.1);
+    ctx.save();
+    ctx.strokeStyle = ink;
+    ctx.fillStyle = ink;
+    ctx.shadowBlur = 10; ctx.shadowColor = ink;
+    ctx.globalAlpha = 0.3 + k * 0.5;
+    ctx.lineWidth = 1.5;
+    for (let ring = 0; ring < 2; ring++) {
+      const r = 25 + ring * 9 - k * 3;
+      for (let i = 0; i < 4; i++) {
+        const a = spin * (ring ? -1 : 1) + i * TAU / 4;
+        ctx.beginPath(); ctx.arc(0, 0, r, a, a + 0.62); ctx.stroke();
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = -spin + i * TAU / 4;
+      const r = 33 - 10 * k;
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a + Math.PI / 4);
+      ctx.globalAlpha = 0.45 + k * 0.45;
+      ctx.fillRect(-2.5, -2.5, 5, 5);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 0.18 + k * 0.22;
+    ctx.strokeStyle = col;
+    ctx.beginPath(); ctx.arc(0, 0, 18 + Math.sin(this.t * 8) * 2, 0, TAU); ctx.stroke();
+    ctx.restore();
+  }
+
   /** The shrine: a slow, heavy thing that drags scrap out of the air. */
   drawShrines(list) {
     const ctx = this.ctx;
@@ -725,22 +774,33 @@ export class Renderer {
   /** The bodies the shrine paid for, on their way to something. */
   drawAmalgams(list) {
     const ctx = this.ctx;
-    for (const [, x, y, ci] of list) {
-      const col = COLORS[ci] || '#a86bff';
+    for (const [, x, y, , ang = 0] of list) {
+      const col = '#a86bff';
       ctx.save();
       ctx.translate(x, y);
-      ctx.rotate(this.t * 7);
+      // Face the thing it is charging. A small uneven wobble keeps the fused
+      // wreckage alive without returning to the old spinning-X silhouette.
+      ctx.rotate(ang + Math.sin(this.t * 11 + x * 0.03) * 0.07);
       ctx.strokeStyle = col;
-      ctx.shadowBlur = 12; ctx.shadowColor = col;
-      ctx.globalAlpha = 0.75 + 0.25 * Math.sin(this.t * 16);
-      ctx.lineWidth = 2;
+      ctx.fillStyle = 'rgba(12,5,24,.92)';
+      ctx.shadowBlur = 11; ctx.shadowColor = col;
+      ctx.lineWidth = 1.8;
+      // A crooked nose and three visibly different pieces of dead hull.
+      tracePoly(ctx, [[0, -16], [6, -6], [5, 7], [0, 11], [-7, 6], [-5, -7]]);
+      ctx.fill(); ctx.stroke();
+      tracePoly(ctx, [[-5, -5], [-13, -1], [-10, 7], [-3, 5]]);
+      ctx.fill(); ctx.stroke();
+      tracePoly(ctx, [[5, -2], [13, 3], [9, 10], [3, 6]]);
+      ctx.fill(); ctx.stroke();
+      // Loose cables stream from the rear instead of arms rotating in place.
+      ctx.globalAlpha = 0.55;
       ctx.beginPath();
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * TAU;
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
-      }
+      ctx.moveTo(-4, 7); ctx.lineTo(-7 + Math.sin(this.t * 14) * 2, 17);
+      ctx.moveTo(3, 8); ctx.lineTo(7 + Math.cos(this.t * 13) * 2, 19);
       ctx.stroke();
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#f0d8ff';
+      ctx.beginPath(); ctx.arc(0, -2, 3.2, 0, TAU); ctx.fill();
       ctx.restore();
     }
   }
@@ -822,6 +882,7 @@ export class Renderer {
     this.drawPickups(s.pk);
     this.drawBeams(s.bm || []);
     this.drawAuras(s.es);
+    this.drawPlayerAuras(s.ps);
     this.drawBullets(s);
     this.drawEnemies(s.es);
     // the enemy ranks may have spent the frame's allowance; top it back up so
@@ -1233,6 +1294,39 @@ export class Renderer {
     }
   }
 
+  /** The Dawn Beacon's command radius, visible to every pilot it can support. */
+  drawPlayerAuras(list) {
+    const ctx = this.ctx;
+    const beaconBit = LAST_LIGHT_PARTS.findIndex(x => x.id === 'beacon');
+    for (const p of list) {
+      if (!p.a || p.s !== 'lastlight' ||
+          (!((p.ll || 0) & (1 << beaconBit)) && !(p.su > 0))) continue;
+      const pulse = 1 + Math.sin(this.t * 2.1 + p.i) * 0.018;
+      const r = LAST_LIGHT_BEACON_R * pulse;
+      ctx.save();
+      ctx.fillStyle = 'rgba(239,255,50,.035)';
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(239,255,50,.42)'; ctx.lineWidth = 1.5;
+      ctx.setLineDash([15, 11]); ctx.lineDashOffset = -this.t * 18;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.stroke();
+      ctx.setLineDash([3, 15]); ctx.lineDashOffset = this.t * 11;
+      ctx.globalAlpha = 0.45;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r - 9, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 0.7;
+      for (let i = 0; i < 8; i++) {
+        const a = i * TAU / 8;
+        ctx.beginPath();
+        ctx.moveTo(p.x + Math.cos(a) * (r - 16), p.y + Math.sin(a) * (r - 16));
+        ctx.lineTo(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
+        ctx.stroke();
+      }
+      ctx.font = '600 9px Orbitron, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(239,255,50,.62)';
+      ctx.fillText('DAWN BEACON', p.x, p.y - r + 14);
+      ctx.restore();
+    }
+  }
+
   /** Lance Volley columns — bright, brief, and full height. */
   drawBeams(list) {
     const ctx = this.ctx;
@@ -1456,6 +1550,17 @@ export class Renderer {
           ctx.lineTo(-r * .8, -r * .35);
           ctx.closePath();
           break;
+        case 11: // splitter — two hull halves under tension
+          ctx.moveTo(-r * .12, -r); ctx.lineTo(-r, -r * .25);
+          ctx.lineTo(-r * .7, r * .75); ctx.lineTo(-r * .15, r * .3); ctx.closePath();
+          ctx.moveTo(r * .12, -r); ctx.lineTo(r, -r * .25);
+          ctx.lineTo(r * .7, r * .75); ctx.lineTo(r * .15, r * .3); ctx.closePath();
+          break;
+        case 12: // mine layer — broad rack with a central launch bay
+          ctx.moveTo(0, -r * .7); ctx.lineTo(r, -r * .2);
+          ctx.lineTo(r * .75, r * .65); ctx.lineTo(0, r);
+          ctx.lineTo(-r * .75, r * .65); ctx.lineTo(-r, -r * .2); ctx.closePath();
+          break;
         default: // minion
           ctx.moveTo(0, r); ctx.lineTo(r * .8, -r * .7); ctx.lineTo(-r * .8, -r * .7); ctx.closePath();
       }
@@ -1468,6 +1573,11 @@ export class Renderer {
         ctx.moveTo(0, -r * .55); ctx.lineTo(r * .42, -r * .18);
         ctx.lineTo(0, r * .5); ctx.lineTo(-r * .42, -r * .18);
         ctx.closePath(); ctx.stroke();
+      }
+      if (e.k === 12) {
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(0, r * .18, r * .38, 0, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-r * .68, 0); ctx.lineTo(r * .68, 0); ctx.stroke();
       }
 
       // core eye
@@ -1683,6 +1793,8 @@ export class Renderer {
   /** Draw one hull at the current transform origin. */
   drawHull(shipId, col, dashBoost = 0) {
     const ctx = this.ctx;
+    if (shipId === 'reliquary') col = '#a86bff';
+    if (shipId === 'lastlight') { this.drawLastLight(null, '#efff32', dashBoost); return; }
     const h = HULLS[shipId] || HULLS.scout;
     if (h.scale) { ctx.save(); ctx.scale(h.scale, h.scale); }
 
@@ -1732,6 +1844,156 @@ export class Renderer {
     if (h.scale) ctx.restore();
   }
 
+  /** The Last Light is assembled from the same nine sockets used by collision. */
+  drawLastLight(p, col = '#efff32', dashBoost = 0) {
+    const ctx = this.ctx;
+    const mask = p ? (p.ll ?? 0) : (1 << LAST_LIGHT_PARTS.length) - 1;
+    const desync = p?.ld ?? 0;
+    const sunrise = (p?.su ?? 0) > 0;
+    const damageHud = !!p?.lh;
+    const present = i => !!(mask & (1 << i));
+    const visible = i => present(i) || sunrise || !!(desync & (1 << i)) || damageHud;
+    const partIndex = id => LAST_LIGHT_PARTS.findIndex(x => x.id === id);
+
+    // Draw one attached plate in its current state. Destroyed pieces disappear;
+    // Paradox and Sunrise pieces retain the same joins but become dashed light.
+    const module = (id, draw) => {
+      const i = partIndex(id);
+      if (i < 0 || !visible(i)) return;
+      ctx.save();
+      const phased = !present(i);
+      const destroyed = damageHud && phased && !sunrise && !(desync & (1 << i));
+      if (destroyed) {
+        ctx.strokeStyle = '#ff3b2f'; ctx.shadowColor = '#ff3b2f';
+        ctx.fillStyle = 'rgba(255,59,47,.055)';
+      }
+      ctx.globalAlpha *= destroyed ? 0.72 : phased
+        ? (sunrise ? 0.34 : 0.16 + 0.12 * Math.abs(Math.sin(this.t * 15 + i))) : 1;
+      if (phased) ctx.setLineDash([3, 3]);
+      draw(i);
+      ctx.restore();
+    };
+
+    ctx.save();
+    ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 13;
+    ctx.fillStyle = 'rgba(5,8,14,.9)'; ctx.lineWidth = 2.25;
+
+    // Broad Crown deck. Each half belongs to its turret and meets the permanent
+    // keel at the centre, so the complete bow reads as one piece of armour.
+    const turretAim = (id, fallback) => {
+      const i = id === 'turretL' ? 0 : 1;
+      return Number.isFinite(p?.ta?.[i]) ? p.ta[i] : fallback;
+    };
+    const crownMount = (x, aim) => {
+      ctx.beginPath(); ctx.arc(x, -32, 8, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.save(); ctx.translate(x, -32); ctx.rotate(aim + Math.PI / 2);
+      ctx.fillStyle = 'rgba(239,255,50,.14)';
+      tracePoly(ctx, [[-4, 1], [-3, -14], [0, -18], [3, -14], [4, 1]]);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, -15, 1.6, 0, TAU); ctx.fill();
+      ctx.restore(); ctx.fillStyle = 'rgba(5,8,14,.9)';
+    };
+    module('turretL', () => {
+      tracePoly(ctx, [[-2, -43], [-29, -43], [-45, -38], [-50, -31], [-50, -23], [-2, -23]]);
+      ctx.fill(); ctx.stroke();
+      crownMount(-29, turretAim('turretL', -Math.PI / 2));
+    });
+    module('turretR', () => {
+      tracePoly(ctx, [[2, -43], [29, -43], [45, -38], [50, -31], [50, -23], [2, -23]]);
+      ctx.fill(); ctx.stroke();
+      crownMount(29, turretAim('turretR', -Math.PI / 2));
+    });
+
+    // Seraph flight wings overlap the citadel at their roots and kick outward
+    // into the tall angular plates from the sketch.
+    module('wingL', () => {
+      tracePoly(ctx, [[-15, 2], [-29, 17], [-42, 7], [-55, 18], [-55, 52], [-47, 47], [-18, 25]]);
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-29, 17); ctx.lineTo(-47, 39); ctx.moveTo(-42, 7); ctx.lineTo(-42, 35); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-37, 16); ctx.lineTo(-45, 23); ctx.lineTo(-36, 24); ctx.closePath(); ctx.stroke();
+    });
+    module('wingR', () => {
+      tracePoly(ctx, [[15, 2], [29, 17], [42, 7], [55, 18], [55, 52], [47, 47], [18, 25]]);
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(29, 17); ctx.lineTo(47, 39); ctx.moveTo(42, 7); ctx.lineTo(42, 35); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(37, 16); ctx.lineTo(45, 23); ctx.lineTo(36, 24); ctx.closePath(); ctx.stroke();
+    });
+
+    // The auxiliary engines grow directly from the aft edge of the citadel.
+    for (const [id, side] of [['engineL', -1], ['engineR', 1]]) module(id, i => {
+      const x = side * 12;
+      tracePoly(ctx, [[x - 7, 24], [x + 7, 24], [x + 8, 34], [x, 49], [x - 8, 34]]);
+      ctx.fill(); ctx.stroke();
+      const flame = 8 + Math.sin(this.t * 28 + i) * 3 + dashBoost * 0.45;
+      ctx.beginPath(); ctx.moveTo(x - 4, 39); ctx.lineTo(x, 49 + flame); ctx.lineTo(x + 4, 39); ctx.stroke();
+    });
+
+    // One-hull core: a small central citadel and a permanent keel are all that
+    // remain when the phased majesty has been stripped away.
+    tracePoly(ctx, [[-4, -28], [4, -28], [4, -7], [18, -2], [18, 25], [10, 30],
+      [-10, 30], [-18, 25], [-18, -2], [-4, -7]]);
+    ctx.fill(); ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.lineWidth = 1.25; ctx.globalAlpha *= 0.62;
+    ctx.beginPath(); ctx.moveTo(-13, 23); ctx.lineTo(13, 23); ctx.moveTo(-4, -7); ctx.lineTo(4, -7); ctx.stroke();
+    ctx.globalAlpha /= 0.62;
+
+    // Noon Lens is sunk into the keel instead of floating above it.
+    module('lens', () => {
+      tracePoly(ctx, [[0, -38], [6, -29], [4, -20], [0, -16], [-4, -20], [-6, -29]]);
+      ctx.fill(); ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(0, -28, 2.5, 6, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(5,8,14,.9)';
+    });
+
+    // Dawn Beacon is the broad bridge window in the heart of the ship.
+    module('beacon', () => {
+      ctx.beginPath(); ctx.ellipse(0, 9, 12, 8, 0, 0, TAU); ctx.fill(); ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.globalAlpha *= 0.55;
+      ctx.beginPath(); ctx.ellipse(0, 9, 7, 4, 0, 0, TAU); ctx.stroke();
+      ctx.globalAlpha /= 0.55;
+    });
+
+    // Solar Mantle is plating, not another satellite: it traces and binds the
+    // citadel's shoulders and wing roots.
+    module('mantle', () => {
+      ctx.lineWidth = 1.7; ctx.globalAlpha *= 0.72;
+      ctx.beginPath(); ctx.moveTo(-18, -1); ctx.lineTo(-25, 6); ctx.lineTo(-31, 15);
+      ctx.moveTo(18, -1); ctx.lineTo(25, 6); ctx.lineTo(31, 15); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 8, 23, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
+      ctx.globalAlpha /= 0.72;
+    });
+
+    // The core still has one miserable main exhaust even without Halo Drive.
+    ctx.lineWidth = 1.7;
+    ctx.beginPath(); ctx.moveTo(-4, 29); ctx.lineTo(0, 39 + Math.sin(this.t * 26) * 2 + dashBoost * 0.25);
+    ctx.lineTo(4, 29); ctx.stroke();
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, -3, 2.7, 0, TAU); ctx.fill();
+
+    if (sunrise) {
+      ctx.globalAlpha = 0.2 + 0.08 * Math.sin(this.t * 11);
+      ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 3, 68, 0, TAU); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Solar Mantle shell. It is larger than the flagship, so a Scout-sized ring disappears inside it. */
+  drawLastLightShield(p) {
+    if (!(p?.lm > 0)) return;
+    const ctx = this.ctx;
+    const pulse = 0.5 + 0.5 * Math.sin(this.t * 4.5);
+    ctx.save();
+    ctx.fillStyle = `rgba(255,249,145,${0.045 + pulse * 0.025})`;
+    ctx.strokeStyle = `rgba(255,252,174,${0.48 + pulse * 0.22})`;
+    ctx.shadowColor = '#efff32'; ctx.shadowBlur = 14; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, 2, 66, 67, 0, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 0.34; ctx.lineWidth = 1;
+    for (let i = 0; i < 6; i++) {
+      const a = this.t * 0.18 + i * TAU / 6;
+      ctx.beginPath(); ctx.ellipse(0, 2, 66, 67, 0, a, a + 0.42); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   /**
    * The Gaggle: every remaining hull point is a live pilot, drawn as its own
    * little fighter in a V. Losing hull visibly thins the formation, which is
@@ -1770,7 +2032,8 @@ export class Renderer {
         }
         continue;
       }
-      const col = COLORS[p.c] || '#3df5ff';
+      const col = p.s === 'reliquary' ? '#a86bff'
+        : p.s === 'lastlight' ? '#efff32' : (COLORS[p.c] || '#3df5ff');
       const blink = p.iv && Math.floor(this.t * 22) % 2 === 0;
 
       // A marksman's sight, on your own ship only — six of these on screen at
@@ -1780,9 +2043,27 @@ export class Renderer {
       // thing a canvas can be asked for.
       if (p.mk && p.i === localId) this.drawSight(p, col);
 
+      // Tactical Jump is a plotted translation, not a burst of speed. Only
+      // the pilot sees the firing solution they are currently holding.
+      if (p.s === 'lastlight' && p.i === localId && p.jx != null && p.jy != null) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(239,255,50,.48)'; ctx.lineWidth = 1.2;
+        ctx.setLineDash([5, 8]);
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.jx, p.jy); ctx.stroke();
+        ctx.setLineDash([]); ctx.translate(p.jx, p.jy);
+        const pulse = 0.7 + 0.3 * Math.sin(this.t * 9);
+        ctx.globalAlpha = pulse; ctx.shadowColor = '#efff32'; ctx.shadowBlur = 10;
+        ctx.lineWidth = 2; ctx.beginPath();
+        ctx.moveTo(-6, -6); ctx.lineTo(6, 6); ctx.moveTo(6, -6); ctx.lineTo(-6, 6); ctx.stroke();
+        ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.arc(0, 0, 11 + (p.jc || 0) * 5, 0, TAU); ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.globalAlpha = p.gh ? 0.3 : blink ? 0.35 : 1;
+
+      if (p.s === 'reliquary' && p.cs) this.drawReliquaryChannel(p.cs, p.cp, col);
 
       // phased out — a shimmering echo trails the hull
       if (p.gh) {
@@ -1794,6 +2075,10 @@ export class Renderer {
       }
 
       if (p.sq) this.drawSquadron(p, col);
+      else if (p.s === 'lastlight') {
+        this.drawLastLightShield(p);
+        this.drawLastLight(p, col, p.d ? 22 : 0);
+      }
       else this.drawHull(p.s || 'scout', col, p.d ? 22 : 0);
 
       // the wall of raised wreckage, standing between her and the field
@@ -1847,8 +2132,9 @@ export class Renderer {
       if (p.sh > 0) {
         ctx.strokeStyle = `rgba(159,232,255,${0.35 + 0.25 * Math.sin(this.t * 4)})`;
         ctx.lineWidth = 2;
+        const shieldR = p.s === 'lastlight' ? 72 : 28;
         for (let i = 0; i < p.sh; i++) {
-          ctx.beginPath(); ctx.arc(0, 0, 28 + i * 5, 0, TAU); ctx.stroke();
+          ctx.beginPath(); ctx.arc(0, 0, shieldR + i * 5, 0, TAU); ctx.stroke();
         }
       }
       ctx.restore();
@@ -1895,19 +2181,34 @@ export class Renderer {
         ctx.globalAlpha = 1;
       }
 
+      // Seraph craft share the flagship's neon yellow and cross inward on the
+      // outbound leg before turning back toward their individual wings.
+      for (const [, fx, fy, home, side] of p.sf || []) {
+        ctx.save(); ctx.translate(fx, fy);
+        if (home) ctx.rotate(Math.PI); else ctx.rotate(side * 0.22);
+        ctx.scale(0.78, 0.78); this.drawHull('fighter', '#efff32'); ctx.restore();
+      }
+
       // nameplate + hull pips
       ctx.font = '600 11px Orbitron, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = p.i === localId ? '#ffffff' : 'rgba(223,243,255,.75)';
-      ctx.fillText(p.n.toUpperCase(), p.x, p.y + 40);
+      const labelY = p.s === 'lastlight' ? 76 : 40;
+      ctx.fillText(p.n.toUpperCase(), p.x, p.y + labelY);
       const pipW = 7, gap = 3, total = p.m * pipW + (p.m - 1) * gap;
       for (let i = 0; i < p.m; i++) {
         ctx.fillStyle = i < p.h ? col : 'rgba(255,255,255,.16)';
-        ctx.fillRect(p.x - total / 2 + i * (pipW + gap), p.y + 46, pipW, 3.5);
+        ctx.fillRect(p.x - total / 2 + i * (pipW + gap), p.y + labelY + 6, pipW, 3.5);
+      }
+      if (p.s === 'lastlight') {
+        ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(p.x - 45, p.y + 61, 90, 3);
+        ctx.fillStyle = p.px >= 85 ? '#ff7a4d' : '#efff32';
+        ctx.fillRect(p.x - 45, p.y + 61, 90 * Math.min(1, (p.px || 0) / 100), 3);
       }
       if (p.i === localId) {
         ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(p.x - 3, p.y - 30); ctx.lineTo(p.x, p.y - 26); ctx.lineTo(p.x + 3, p.y - 30); ctx.stroke();
+        const markY = p.s === 'lastlight' ? p.y - 52 : p.y - 30;
+        ctx.beginPath(); ctx.moveTo(p.x - 3, markY); ctx.lineTo(p.x, markY + 4); ctx.lineTo(p.x + 3, markY); ctx.stroke();
       }
 
       // sabotage warning above the affected pilot
@@ -1927,6 +2228,27 @@ export class Renderer {
 
     // the side panels carry the stats when they're on screen
     if (!this.hudOnCanvas) return;
+
+    // Compact race rail for screens too narrow to show the side-panel version.
+    if (s.rc?.on) {
+      const x = WORLD_W / 2 - 155, y = s.hb ? 76 : 18, w = 310;
+      const pct = v => Math.max(0, Math.min(1,
+        (Math.max(1, v.lv) - 1) / 26));
+      ctx.fillStyle = 'rgba(3,7,16,.78)'; ctx.fillRect(x - 8, y - 8, w + 16, 42);
+      ctx.font = '600 9px Orbitron, sans-serif'; ctx.textAlign = 'left';
+      ctx.fillStyle = '#3df5ff'; ctx.fillText(`YOU · S${s.rc.own.lv}`, x, y);
+      ctx.textAlign = 'right'; ctx.fillStyle = '#ff4dd8';
+      ctx.fillText(`RIVAL · S${s.rc.rival.lv}`, x + w, y);
+      ctx.fillStyle = 'rgba(125,144,168,.18)'; ctx.fillRect(x, y + 8, w, 6);
+      ctx.fillStyle = '#3df5ff'; ctx.fillRect(x, y + 8, w * pct(s.rc.own), 3);
+      ctx.fillStyle = '#ff4dd8'; ctx.fillRect(x, y + 11, w * pct(s.rc.rival), 3);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#ffb020';
+      ctx.font = '600 8px Orbitron, sans-serif';
+      const detail = s.rc.rival.boss
+        ? `${s.rc.rival.boss.n} ${Math.ceil(s.rc.rival.boss.p * 100)}%`
+        : `${Math.max(0, s.rc.own.li)} LIVES · ${Math.max(0, s.rc.rival.li)} RIVAL`;
+      ctx.fillText(detail, WORLD_W / 2, y + 27);
+    }
 
     ctx.textAlign = 'left';
     ctx.font = '600 15px Orbitron, sans-serif';
@@ -1979,11 +2301,16 @@ export class Renderer {
     // local dash cooldown + ability charges
     const me = s.ps.find(p => p.i === localId);
     if (me) {
+      const tactical = me.s === 'lastlight';
       const ready = me.dc <= 0;
       ctx.textAlign = 'left';
       ctx.fillStyle = ready ? '#8cff4d' : '#44586e';
       ctx.font = '600 11px Orbitron, sans-serif';
-      ctx.fillText(ready ? 'DASH READY [SHIFT]' : `DASH ${me.dc.toFixed(1)}s`, 20, WORLD_H - 18);
+      ctx.fillText(tactical
+        ? (!ready ? `TACTICAL JUMP ${me.dc.toFixed(1)}s` : me.jc > 0
+          ? `TACTICAL JUMP ${Math.round(me.jc * 100)}% · RELEASE SHIFT`
+          : 'TACTICAL JUMP · HOLD SHIFT')
+        : ready ? 'DASH READY [SHIFT]' : `DASH ${me.dc.toFixed(1)}s`, 20, WORLD_H - 18);
 
       if (me.ab) {
         const has = me.ch > 0;

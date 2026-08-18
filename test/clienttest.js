@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WORLD_W, WORLD_H, PLAYER_BAND_TOP } from '../server/constants.js';
+import { EF as SERVER_EF } from '../server/game.js';
+import { SQUAD, RAIL, ARC, CHOIR, SNARE, SHRINE } from '../server/ships.js';
+import { ENEMY_FLAGS, HUD_MECHANICS } from '../public/protocol.js';
 
 const run = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -70,6 +73,9 @@ for (const line of render.split('\n')) {
   if (!m) continue;
   for (const nm of m[1].matchAll(/([A-Za-z_$][\w$]*)\s*(?==|\(|\{|,|;|$)/g)) exported.add(nm[1]);
 }
+for (const block of render.matchAll(/^export\s*\{([^}]+)\}/gm)) {
+  for (const name of block[1].split(',')) exported.add(name.trim().split(/\s+as\s+/).pop());
+}
 const missingExports = imported.filter(n => !exported.has(n));
 ok('client only imports things render.js actually exports', missingExports.length === 0, missingExports.join(','));
 ok('index.html loads the client as an ES module', /type="module"[^>]*src="client\.js"/.test(html));
@@ -102,22 +108,24 @@ ok('index.html links the stylesheet', html.includes('style.css'));
 }
 
 // --- 4. constants agree with the server ------------------------------------
-const rw = +(render.match(/WORLD_W\s*=\s*(\d+)/) || [])[1];
-const rh = +(render.match(/WORLD_H\s*=\s*(\d+)/) || [])[1];
-ok('client world size matches the server', rw === WORLD_W && rh === WORLD_H, `${rw}x${rh} vs ${WORLD_W}x${WORLD_H}`);
+const sharedWire = /from '\.\/protocol\.js'/.test(client) && /from '\.\/protocol\.js'/.test(render);
+ok('client world size matches the server', sharedWire && WORLD_W === 1280 && WORLD_H === 800,
+  `${WORLD_W}x${WORLD_H}`);
 
-const band = Number((client.match(/const PLAYER_BAND_TOP = ([\d.]+);/) || [])[1]);
 ok('client prediction uses the same player band as the server',
-  Math.abs(band - PLAYER_BAND_TOP) < 1e-9, `client ${band} vs server ${PLAYER_BAND_TOP}`);
+  sharedWire && /PLAYER_BAND_TOP/.test(client), `${PLAYER_BAND_TOP}px from shared protocol`);
 ok('and it is the same clamp on both sides', (() => {
-  const clamp = /P\.y = Math\.max\(PLAYER_BAND_TOP, Math\.min\(WORLD_H - 34, P\.y\)\);/.test(client);
-  return clamp && /clamp\(p\.y \+ p\.vy \* dt, PLAYER_BAND_TOP, WORLD_H - 34\)/.test(gameSrc);
+  const clientComposite = /LAST_LIGHT_PARTS/.test(client) &&
+    /PLAYER_BAND_TOP \+ up, Math\.min\(WORLD_H - down/.test(client);
+  const serverComposite = /const bounds = this\.lightBounds\(p\)/.test(gameSrc) &&
+    /PLAYER_BAND_TOP \+ bounds\.up, WORLD_H - bounds\.down/.test(gameSrc);
+  return clientComposite && serverComposite;
 })(), 'prediction that disagrees with the server pulls you back every snapshot');
 ok('pilots have the whole arena, not a band at the bottom',
   PLAYER_BAND_TOP < WORLD_H * 0.1,
   `top edge at ${PLAYER_BAND_TOP}px of ${WORLD_H}`);
 ok('and the same margin top and bottom',
-  /clamp\(p\.y \+ p\.vy \* dt, PLAYER_BAND_TOP, WORLD_H - 34\)/.test(gameSrc) &&
+  /return \{ x: 26, up: 0, down: 34 \}/.test(gameSrc) &&
   PLAYER_BAND_TOP === 34, 'a symmetric field rather than a one-sided one');
 
 // --- 5. behavioural guarantees --------------------------------------------
@@ -186,7 +194,7 @@ ok('all four crew colours are defined in css and js',
   const enemyKinds = [...(await fs.readFile(path.join(ROOT, 'server', 'constants.js'), 'utf8'))
     .matchAll(/^\s{2}(\w+):\s*(\d+),/gm)].map(m => m[1]);
   ok('the renderer has a case for every enemy kind',
-    [7, 8, 9, 10].every(k => new RegExp(`case ${k}:`).test(render)),
+    [7, 8, 9, 10, 11, 12].every(k => new RegExp(`case ${k}:`).test(render)),
     `${enemyKinds.length} kinds declared`);
   ok('every boss has a distinct silhouette',
     ['preator', 'vizier', 'emperor'].every(b => render.includes(`e.bt === '${b}'`)));
@@ -211,6 +219,13 @@ ok('all four crew colours are defined in css and js',
     html.includes('screen-starbase') && css.includes('.sbwrap') && /renderStarbase/.test(client));
   ok('the starbase sends purchases to the server', /t: 'buy', id/.test(client));
   ok('undocking is a ready toggle', /t: 'sbready'/.test(client));
+  ok('the host can select Standard, Coopetition or Throne Race from the lobby',
+    html.includes('coopPick') && /t: 'mode'/.test(client) &&
+    /id: 'standard'/.test(client) && /id: 'coopetition'/.test(client) && /id: 'race'/.test(client));
+  ok('Throne Race has a live rival progress HUD',
+    html.includes('racePanel') && /s\.rc\.rival/.test(client) && css.includes('.racepanel'));
+  ok('coopetition locks draft and Starbase actions to the active pilot',
+    /draftTurn === state\.id/.test(client) && /sb\.locked/.test(client) && css.includes('.turnlocked'));
   ok('wingmen are drawn on a tether', /p\.wg/.test(render));
   ok('the active contract shows in the HUD', /s\.ct/.test(render) && /CONTRACT/.test(render));
   ok('the contract board is wired up',
@@ -292,6 +307,9 @@ ok('all four crew colours are defined in css and js',
 {
   ok('the lobby has a difficulty picker', html.includes('id="diffPick"') &&
     /function renderDifficulty/.test(client) && css.includes('.diffbtn'));
+  ok('difficulty and game type share one compact lobby row',
+    html.includes('class="lobbyrules"') && html.includes('GAME TYPE') &&
+    /\.lobbyrules\{display:grid;grid-template-columns:1fr 1fr/.test(css));
   ok('only the host may touch it',
     /state\.id !== state\.host\) return/.test(client) && /isHost \? '' : 'disabled'/.test(client));
   ok('the choice comes from the server, not a second copy of the rules',
@@ -382,12 +400,19 @@ ok('all four crew colours are defined in css and js',
     !/AWARD EARNED[^;]*audio\.play/.test(client));
 
   ok('the crew shares credit — an award writes to every profile in the room',
-    /for \(const c of room\.clients\) grant\(c, ev\.id\)/.test(idx));
+    /for \(const c of recipients\) grant\(c, ev\.id\)/.test(idx) &&
+    /clientsFor\(room, team\)/.test(idx));
   ok('but owning every unlock is checked against one profile alone',
     /function checkCollector/.test(idx) && /META_UPGRADES\.every/.test(idx));
+  ok('secret hull awards are granted at unlock and backfilled for existing owners',
+    /grantProfile\(p\.profileId, 'reliquary_unlocked', c\)/.test(idx) &&
+    /grantProfile\(p\.profileId, 'lastlight_unlocked', c\)/.test(idx) &&
+    /function backfillSecretShipAwards/.test(idx));
+  ok('the Throne Race award is restricted to the winning crew',
+    /if \(team === winner\)[\s\S]*grantProfile\(p\.profileId, 'throne_race', c\)/.test(idx));
   ok('awards persist, and the profile format was versioned for them',
-    /PROFILE_VERSION = 4/.test(idx) && /achievements: \[\]/.test(idx) &&
-    /sanitiseAchievements/.test(idx));
+    /PROFILE_VERSION = 4/.test(idx) && /PROFILE_COOKIE_VERSION = 1/.test(idx) &&
+    /achievements: sanitiseAchievements/.test(idx) && /persistProfileCookie/.test(client));
   ok('resetting progress clears them too',
     /prof\.achievements = \[\];/.test(idx));
   ok('they unlock nothing — the shelf never touches medals or ships',
@@ -458,15 +483,10 @@ ok('all four crew colours are defined in css and js',
 // --- 8ae. wire size ---------------------------------------------------------
 {
   ok('enemy flags ride in one bitfield rather than a dozen keys',
-    /export const EF = \{/.test(gameSrc) && /if \(q\) o\.q = q;/.test(gameSrc));
-  ok('and the client unpacks exactly the same bits', (() => {
-    const grab = src => Object.fromEntries(
-      [...(/EF = \{([\s\S]*?)\};/.exec(src)?.[1] || '')
-        .matchAll(/(\w+): (\d+)/g)].map(m => [m[1], Number(m[2])]));
-    const a = grab(gameSrc), b = grab(client);
-    const keys = Object.keys(a);
-    return keys.length >= 10 && keys.every(k => a[k] === b[k]);
-  })(), 'server and client EF tables must match exactly');
+    /ENEMY_FLAGS as EF/.test(gameSrc) && /if \(q\) o\.q = q;/.test(gameSrc));
+  ok('and the client unpacks exactly the same bits',
+    SERVER_EF === ENEMY_FLAGS && /ENEMY_FLAGS as EF/.test(client),
+    'server and client import one EF table');
   ok('fields that are usually zero are left off the wire',
     /if \(m !== h\) o\.m = m;/.test(gameSrc) && /if \(e\.aura\) o\.au/.test(gameSrc));
   ok('a missing max health reads as full health', /m: e\.m \?\? e\.h/.test(client));
@@ -509,46 +529,25 @@ ok('all four crew colours are defined in css and js',
   ok('they fly in a V rather than a stack',
     /const side = i === 0 \? 0 : \(i % 2 === 0 \? 1 : -1\)/.test(render));
   ok('the drawn V matches the formation the server hits and shoots from', (() => {
-    const sq = /export const SQUAD = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    const sx = Number(/stepX: (\d+)/.exec(sq)?.[1]);
-    const sy = Number(/stepY: (\d+)/.exec(sq)?.[1]);
-    return sx === Number(/const SQUAD_STEP_X = (\d+)/.exec(render)?.[1]) &&
-      sy === Number(/const SQUAD_STEP_Y = (\d+)/.exec(render)?.[1]);
-  })(), 'render.js mirrors SQUAD from ships.js');
-  ok('client.js mirrors the Moxie band from ships.js', (() => {
-    const sq = /export const SQUAD = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    const lo = Number(/moxieMin: ([\d.]+)/.exec(sq)?.[1]);
-    const hi = Number(/moxieMax: ([\d.]+)/.exec(sq)?.[1]);
-    return lo >= 0 && hi > lo &&
-      lo === Number(/const MOXIE_MIN = ([\d.]+)/.exec(client)?.[1]) &&
-      hi === Number(/const MOXIE_MAX = ([\d.]+)/.exec(client)?.[1]);
-  })(), 'the meter would fill wrong if the two drifted');
+    return SQUAD.stepX === HUD_MECHANICS.squadStepX && SQUAD.stepY === HUD_MECHANICS.squadStepY &&
+      /HUD_MECHANICS\.squadStepX/.test(render);
+  })(), 'render.js and ships.js use the shared protocol');
+  ok('client.js mirrors the Moxie band from ships.js',
+    SQUAD.moxieMin === HUD_MECHANICS.moxieMin && SQUAD.moxieMax === HUD_MECHANICS.moxieMax &&
+    /HUD_MECHANICS\.moxieMin/.test(client), 'the meter imports the simulation values');
   ok('the Moxie meter has a home in the hull panel',
     /id="hullMox"/.test(html) && /\.hullmox/.test(css));
-  ok('client.js mirrors the Lancer\'s streak steps from ships.js', (() => {
-    const rail = /export const RAIL = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    const step = Number(/streakStep: ([\d.]+)/.exec(rail)?.[1]);
-    const max = Number(/streakMax: ([\d.]+)/.exec(rail)?.[1]);
-    return step > 0 && max > 0 &&
-      step === Number(/const RAIL_STEP = ([\d.]+)/.exec(client)?.[1]) &&
-      max === Number(/const RAIL_MAX = ([\d.]+)/.exec(client)?.[1]);
-  })(), 'the pip count and the multiplier would both be wrong if they drifted');
+  ok('client.js mirrors the Lancer\'s streak steps from ships.js',
+    RAIL.streakStep === HUD_MECHANICS.railStep && RAIL.streakMax === HUD_MECHANICS.railMax &&
+    /HUD_MECHANICS\.railStep/.test(client), 'both import the same values');
   // the Bulwark's barrier: geometry has to agree between server and client or
   // the picture stops being the hitbox
-  ok('render.js mirrors ARC from ships.js', (() => {
-    const arc = /export const ARC = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    const num = (k, src) => Number(new RegExp(`${k}: ([\\d.]+)`).exec(src)?.[1]);
-    const spread = /spread: Math\.PI \* ([\d.]+)/.exec(arc)?.[1];
-    return num('rMin', arc) === Number(/const ARC_RMIN = ([\d.]+)/.exec(render)?.[1]) &&
-      num('rMax', arc) === Number(/const ARC_RMAX = ([\d.]+)/.exec(render)?.[1]) &&
-      spread === /const ARC_SPREAD = Math\.PI \* ([\d.]+)/.exec(render)?.[1];
-  })(), 'a panel drawn where it does not block is a lie');
-  ok('client.js mirrors the same arc for the portrait', (() => {
-    const spread = /const ARC_SPREAD = Math\.PI \* ([\d.]+)/.exec(client)?.[1];
-    const panels = Number(/const ARC_PANELS = (\d+)/.exec(client)?.[1]);
-    return spread === /const ARC_SPREAD = Math\.PI \* ([\d.]+)/.exec(render)?.[1] &&
-      panels === Number(/panels: (\d+)/.exec(/export const ARC = \{([\s\S]*?)\};/.exec(ships)?.[1] || '')?.[1]);
-  })());
+  ok('render.js mirrors ARC from ships.js',
+    ARC.spread === HUD_MECHANICS.arcSpread && ARC.rMin === HUD_MECHANICS.arcRMin &&
+    ARC.rMax === HUD_MECHANICS.arcRMax && /HUD_MECHANICS\.arcSpread/.test(render),
+    'a panel drawn where it does not block is a lie');
+  ok('client.js mirrors the same arc for the portrait',
+    ARC.panels === HUD_MECHANICS.arcPanels && /HUD_MECHANICS\.arcPanels/.test(client));
   ok('each panel is drawn at its own reach and its own colour',
     /const r = ARC_RMIN \+ \(ARC_RMAX - ARC_RMIN\) \* frac/.test(render) &&
     /const hue = 8 \+ 190 \* frac/.test(render),
@@ -607,51 +606,52 @@ ok('all four crew colours are defined in css and js',
   ok('the secret hull has no card of its own',
     /state\.ships\.filter\(s => !s\.secret\)/.test(client),
     'it must not be discoverable by scrolling the hangar');
-  ok('and turns up behind the Vanguard, for someone who owns it',
-    /function flipSecret\(owned\) \{[\s\S]{0,80}?if \(!owned\) return;/.test(client));
+  ok('and each secret turns up behind its own cover, for someone who owns it',
+    /function flipSecret\(secret, owned\) \{[\s\S]{0,80}?if \(!owned\) return;/.test(client) &&
+    /secretCover: 'vanguard'/.test(ships) && /secretCover: 'scout'/.test(ships));
   ok('the card turns over in the lobby as well as the hangar', (() => {
-    const hits = (client.match(/el\.dataset\.cover === SECRET_COVER/g) || []).length;
+    const hits = (client.match(/secretForCover\(el\.dataset\.cover\)/g) || []).length;
     return hits >= 2 && /renderLobbyShips\(\);\n\}/.test(client.slice(client.indexOf('function flipSecret')));
   })(), 'picking a hull and finding one should work the same way in both places');
   ok('turning the card over also flies what is now showing',
-    /const pick = state\.flipped \? secret\?\.id : SECRET_COVER;/.test(client) &&
+    /const pick = flipped \? secret\.secretCover : secret\.id;/.test(client) &&
     /send\(\{ t: 'ship', id: pick \}\)/.test(client),
     'flipping and then having to click as well reads as a bug');
   ok('the lobby hides it from the list too',
     /\.filter\(s => !s\.secret && prof\.ships\.includes\(s\.id\)\)/.test(client));
   ok('the flipped card is purple', /\.card\.ship\.secret\{/.test(css));
+  ok('the Last Light card is neon yellow', /\.card\.ship\.secret-lastlight\{[\s\S]{0,80}#efff32/.test(css));
   ok('it is only ever handed out for losing at the Throne',
     /g\.phase === PHASE\.GAME_OVER && g\.level >= FINAL_SECTOR/.test(index) &&
     /prof\.ships\.push\('reliquary'\)/.test(index));
   ok('and the pilot is told, or they would never look',
     /t: 'secret', ship: 'reliquary'/.test(index) && /case 'secret':/.test(client));
-  ok('client.js mirrors the Choir costs from ships.js', (() => {
-    const ch = /export const CHOIR = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    return Number(/golem: ([\d.]+)/.exec(ch)?.[1]) === Number(/const CHOIR_GOLEM = ([\d.]+)/.exec(client)?.[1]) &&
-      Number(/golems: (\d+)/.exec(ch)?.[1]) === Number(/const CHOIR_GOLEMS = (\d+)/.exec(client)?.[1]) &&
-      Number(/still: ([\d.]+)/.exec(ch)?.[1]) === Number(/const CHOIR_STILL = ([\d.]+)/.exec(client)?.[1]);
-  })());
-  ok('render.js mirrors the shrine radius', (() => {
-    const sr = /export const SHRINE = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    return Number(/r: (\d+)/.exec(sr)?.[1]) === Number(/const SHRINE_R = (\d+)/.exec(render)?.[1]);
-  })());
+  ok('The Last Light unlocks for an Emperor victory with exactly zero crew lives',
+    /g\.phase === PHASE\.VICTORY[\s\S]{0,80}g\.lives === 0/.test(index) &&
+    /prof\.ships\.push\('lastlight'\)/.test(index));
+  ok('client.js mirrors the Choir costs from ships.js',
+    CHOIR.golem === HUD_MECHANICS.choirGolem && CHOIR.golems === HUD_MECHANICS.choirGolems &&
+    CHOIR.still === HUD_MECHANICS.choirStill && CHOIR.requiem === HUD_MECHANICS.choirRequiem &&
+    /HUD_MECHANICS\.choirGolem/.test(client));
+  ok('render.js mirrors the shrine radius',
+    SHRINE.r === HUD_MECHANICS.shrineRadius && /HUD_MECHANICS\.shrineRadius/.test(render));
   ok('the meter says what it can afford right now',
     /const CHOIR_SPEND = \[/.test(client) && /\.chspend em/.test(css) &&
     /el\.classList\.toggle\('on', me\.ch2 >= share \* me\.chm\)/.test(client));
   ok('and lists them cheapest first, so the row reads as a ladder', (() => {
     const block = /const CHOIR_SPEND = \[([\s\S]*?)\];/.exec(client)?.[1] || '';
     const shares = [...block.matchAll(/, (CHOIR_\w+)\]/g)].map(m => m[1]);
-    const val = k => Number(new RegExp(`const ${k} = ([\\d.]+)`).exec(client)?.[1]);
+    const values = {
+      CHOIR_AMALGAM: HUD_MECHANICS.choirAmalgam,
+      CHOIR_GOLEM: HUD_MECHANICS.choirGolem,
+      CHOIR_REVIVE: HUD_MECHANICS.choirRevive,
+    };
+    const val = k => values[k];
     return shares.length === 3 && shares.every((k, i) => i === 0 || val(shares[i - 1]) <= val(k));
   })());
-  ok('client.js mirrors every Choir cost, not just the golem', (() => {
-    const ch = /export const CHOIR = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    const pair = (server, client_) =>
-      Number(new RegExp(`${server}: ([\\d.]+)`).exec(ch)?.[1]) ===
-      Number(new RegExp(`const ${client_} = ([\\d.]+)`).exec(client)?.[1]);
-    return pair('golem', 'CHOIR_GOLEM') && pair('revive', 'CHOIR_REVIVE') &&
-      pair('shatter', 'CHOIR_SHATTER');
-  })(), 'a readout that disagrees with the till is worse than none');
+  ok('client.js mirrors every Choir cost, not just the golem',
+    CHOIR.golem === HUD_MECHANICS.choirGolem && CHOIR.revive === HUD_MECHANICS.choirRevive &&
+    CHOIR.amalgam === HUD_MECHANICS.choirAmalgam, 'all costs come from one module');
   ok('the Choir has a meter, a wall count and a summoning bar',
     /id="hullChoir"/.test(html) && /\.hullchoir/.test(css) &&
     /chgolems/.test(client) && /chstill/.test(client));
@@ -688,8 +688,16 @@ ok('all four crew colours are defined in css and js',
   ok('her hull, her wall and her shrine are all drawn',
     /^  reliquary: \{/m.test(render) && /^  golem: \{/m.test(render) &&
     /drawShrines\(/.test(render) && /drawHulls\(/.test(render) && /drawAmalgams\(/.test(render));
+  ok('both Reliquary channels have a visible salvage sigil',
+    /drawReliquaryChannel\(mode, progress, col\)/.test(render) &&
+    /p\.s === 'reliquary' && p\.cs/.test(render) && /\.chstill\.requiem/.test(css));
+  ok('amalgams face their target instead of rendering as a spinning X',
+    /for \(const \[, x, y, , ang = 0\] of list\)/.test(render) &&
+    /ctx\.rotate\(ang \+/.test(render) && !/ctx\.rotate\(this\.t \* 7\)/.test(render));
+  ok('amalgams always wear the Reliquary purple rather than the pilot colour',
+    /drawAmalgams\(list\)[\s\S]{0,180}?const col = '#a86bff'/.test(render));
   ok('raising, losing and exhuming all make their own noise',
-    ['golem', 'golemdown', 'hulldrop', 'exhume', 'shrine', 'amalgam', 'shatter'].every(n =>
+    ['golem', 'golemdown', 'hulldrop', 'exhume', 'shrine', 'amalgam', 'requiemcharge'].every(n =>
       new RegExp(`case '${n}':`).test(audio) && new RegExp(`\\n  ${n}: \\(s, v\\)`).test(audio)));
   ok('a crewmate\'s wreck is loud enough to notice in a firefight',
     /'exhume', 'hulldrop', 'shrine'/.test(audio));
@@ -703,10 +711,9 @@ ok('all four crew colours are defined in css and js',
     'there can be a lot of them');
   ok('the server sends each strand once, not once per end',
     /if \(!o \|\| e\.id > o\.id\) continue;/.test(gameSrc));
-  ok('render.js mirrors the Snare radius from ships.js', (() => {
-    const sn = /export const SNARE = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    return Number(/r: (\d+)/.exec(sn)?.[1]) === Number(/const SNARE_R = (\d+)/.exec(render)?.[1]);
-  })(), 'a field drawn where it does not slow anything is a lie');
+  ok('render.js mirrors the Snare radius from ships.js',
+    SNARE.r === HUD_MECHANICS.snareRadius && /HUD_MECHANICS\.snareRadius/.test(render),
+    'a field drawn where it does not slow anything is a lie');
   ok('the Snare hangs on its Weaver rather than on the world',
     /ctx\.translate\(p\.x, p\.y\);[\s\S]{0,200}?arc\(0, 0, SNARE_R/.test(render));
   ok('spinning, snaring and the field lapsing each make their own noise',
@@ -742,11 +749,9 @@ ok('all four crew colours are defined in css and js',
   })());
   ok('it marks where a shot reaches its full range bonus',
     /const full = nose - RAIL_SPAN/.test(sightFn));
-  ok('render.js mirrors the range span from ships.js', (() => {
-    const rail = /export const RAIL = \{([\s\S]*?)\};/.exec(ships)?.[1] || '';
-    const span = /rangeSpan: WORLD_H \* ([\d.]+)/.exec(rail)?.[1];
-    return !!span && span === /const RAIL_SPAN = WORLD_H \* ([\d.]+)/.exec(render)?.[1];
-  })(), 'a crossbar drawn at the wrong distance is worse than no crossbar');
+  ok('render.js mirrors the range span from ships.js',
+    RAIL.rangeSpan === HUD_MECHANICS.railSpan && /HUD_MECHANICS\.railSpan/.test(render),
+    'a crossbar drawn at the wrong distance is worse than no crossbar');
   ok('the sight is drawn flat, with no glow',
     !/shadowBlur/.test(sightFn),
     'a blurred line the height of the arena is about the worst thing you can ask a canvas for');
@@ -778,7 +783,7 @@ ok('all four crew colours are defined in css and js',
   ok('a broken run makes a noise, and only your own',
     /case 'streakbreak': if \(own\)/.test(audio) && /streakbreak: \(s, v\)/.test(audio));
   ok('the hitbox is the formation width, not a fixed number',
-    /hitRadius\(p\)/.test(gameSrc) && /b\.r \+ this\.hitRadius\(p\)/.test(gameSrc) &&
+    /playerHit\(p, x, y, r = 0\)/.test(gameSrc) &&
     /squadRadius\(p\.hp\)/.test(gameSrc));
   ok('rate of fire is the headcount',
     /squadFire\(p\)/.test(gameSrc) && /p\.stats\.fireRate \* this\.squadFire\(p\)/.test(gameSrc));
@@ -807,7 +812,7 @@ ok('all four crew colours are defined in css and js',
   ok('it regroups short of full strength on respawn',
     /p\.stats\.squad\s*\n?\s*\? Math\.min\(p\.stats\.maxHp, p\.stats\.regroup\)/.test(gameSrc));
   ok('Close Ranks restores the whole crew and covers them while it lands',
-    /q\.hp = q\.stats\.maxHp/.test(gameSrc) &&
+    /this\.healPlayer\(q, 0, true\)/.test(gameSrc) &&
     /q\.invuln = Math\.max\(q\.invuln, RANKS_INVULN \* 60\)/.test(gameSrc) &&
     /const RANKS_INVULN = 1\.5;/.test(gameSrc) && /ranks:/.test(ships));
   ok('it skips pilots who are already down', /if \(q\.out \|\| !q\.alive\) continue;/.test(gameSrc));
@@ -816,7 +821,7 @@ ok('all four crew colours are defined in css and js',
 // --- 8ab. the Vanguard carrier ---------------------------------------------
 {
   const ships = await fs.readFile(path.join(ROOT, 'server', 'ships.js'), 'utf8');
-  ok('the carrier has the largest silhouette in the fleet',
+  ok('the carrier remains the largest ordinary silhouette in the fleet',
     (() => {
       const reach = id => {
         const body = new RegExp(`${id}: \\{[\\s\\S]*?body: \\[([\\s\\S]*?)\\],\\n`).exec(render)?.[1] || '';
@@ -826,7 +831,24 @@ ok('all four crew colours are defined in css and js',
       const scale = Number(/vanguard: \{[\s\S]*?scale: ([\d.]+)/.exec(render)?.[1] || 1);
       const v = reach('vanguard') * scale;
       return ['scout', 'bulwark', 'lancer', 'weaver'].every(id => v > reach(id));
-    })(), 'vanguard body must out-reach every other hull');
+    })(), 'vanguard body must out-reach every other ordinary hull');
+  ok('the completed Last Light is larger than the carrier',
+    /if \(shipId === 'lastlight'\) return 68;/.test(render) && 68 > 36 * 1.18);
+  ok('the Last Light portrait uses red ghost geometry for destroyed systems',
+    html.includes('id="hullLight"') && css.includes('.hulllight') &&
+    /damageHud/.test(render) && /strokeStyle = '#ff3b2f'/.test(render) &&
+    /RED GHOST/.test(client));
+  ok('the Last Light HUD shows all four Seraph berths and rebuild state',
+    /length: 2/.test(client) && /lightberths/.test(client) && css.includes('.lightberths i.rebuild'));
+  ok('Tactical Jump plots an endpoint and snaps instead of interpolating',
+    /TACTICAL JUMP/.test(render) && /p\.jx != null/.test(render) &&
+    /const jumped = p\.s === 'lastlight'/.test(client));
+  ok('Crown bearings are interpolated and rotate their rendered mounts independently',
+    /ta: p\.ta\?\.map/.test(client) && /crownMount\(-29, turretAim\('turretL'/.test(render) &&
+    /crownMount\(29, turretAim\('turretR'/.test(render));
+  ok('Solar Mantle and Dawn Beacon both have visible field geometry',
+    /drawLastLightShield/.test(render) && /drawPlayerAuras/.test(render) &&
+    /LAST_LIGHT_BEACON_R/.test(render));
   ok('its damage scarring is clipped at the same scale it is drawn',
     /clipHull\(shipId\) \{[\s\S]{0,220}if \(h\.scale\) ctx\.scale/.test(render));
   ok('fighters have a hull of their own', /^  fighter: \{/m.test(render));

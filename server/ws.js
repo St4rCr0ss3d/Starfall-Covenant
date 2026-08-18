@@ -9,6 +9,8 @@ import { EventEmitter } from 'node:events';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_PAYLOAD = 4 * 1024 * 1024;
+const MAX_BUFFERED = 1024 * 1024;
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 const OP = { CONT: 0x0, TEXT: 0x1, BIN: 0x2, CLOSE: 0x8, PING: 0x9, PONG: 0xa };
 
@@ -49,6 +51,8 @@ export class WebSocket extends EventEmitter {
     this._buf = Buffer.alloc(0);
     this._fragOp = null;
     this._frag = [];
+    this._fragBytes = 0;
+    this.isAlive = true;
 
     socket.on('data', d => this._onData(d));
     socket.on('close', () => this._down());
@@ -64,20 +68,29 @@ export class WebSocket extends EventEmitter {
 
   _onData(chunk) {
     this._buf = this._buf.length ? Buffer.concat([this._buf, chunk]) : chunk;
+    if (this._buf.length > MAX_PAYLOAD + 14) { this.close(1009); return; }
     for (;;) {
       const b = this._buf;
       if (b.length < 2) return;
+      if ((b[0] & 0x70) !== 0) { this.close(1002); return; }
       const fin = (b[0] & 0x80) !== 0;
       const opcode = b[0] & 0x0f;
       const masked = (b[1] & 0x80) !== 0;
+      const control = opcode >= 0x8;
+      const lenCode = b[1] & 0x7f;
+      if (![OP.CONT, OP.TEXT, OP.BIN, OP.CLOSE, OP.PING, OP.PONG].includes(opcode) ||
+          (control && (!fin || lenCode > 125))) { this.close(1002); return; }
+      if ((!this.isClient && !masked) || (this.isClient && masked)) { this.close(1002); return; }
       let len = b[1] & 0x7f;
       let off = 2;
       if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); off = 4; }
       else if (len === 127) {
         if (b.length < 10) return;
         const hi = b.readUInt32BE(2), lo = b.readUInt32BE(6);
+        if (hi !== 0) { this.close(1009); return; }
         len = hi * 4294967296 + lo; off = 10;
       }
+      if (control && len > 125) { this.close(1002); return; }
       if (len > MAX_PAYLOAD) { this.close(1009); return; }
       let mk = null;
       if (masked) { if (b.length < off + 4) return; mk = b.subarray(off, off + 4); off += 4; }
@@ -88,29 +101,44 @@ export class WebSocket extends EventEmitter {
       this._buf = b.subarray(off + len);
 
       if (opcode === OP.PING) { this._frame(OP.PONG, payload); continue; }
-      if (opcode === OP.PONG) { this.emit('pong', payload); continue; }
+      if (opcode === OP.PONG) { this.isAlive = true; this.emit('pong', payload); continue; }
       if (opcode === OP.CLOSE) {
         if (this.readyState === 1) { this.readyState = 2; this._frame(OP.CLOSE, payload.subarray(0, 2)); }
         this.socket.end();
         continue;
       }
       if (opcode === OP.CONT) {
+        if (this._fragOp == null) { this.close(1002); return; }
+        this._fragBytes += payload.length;
+        if (this._fragBytes > MAX_PAYLOAD) { this.close(1009); return; }
         this._frag.push(payload);
-        if (fin) { const full = Buffer.concat(this._frag); this._frag = []; this._deliver(this._fragOp, full); this._fragOp = null; }
+        if (fin) {
+          const full = Buffer.concat(this._frag, this._fragBytes);
+          this._frag = []; this._fragBytes = 0;
+          this._deliver(this._fragOp, full); this._fragOp = null;
+        }
         continue;
       }
-      if (!fin) { this._fragOp = opcode; this._frag = [payload]; continue; }
+      if (this._fragOp != null) { this.close(1002); return; }
+      if (!fin) { this._fragOp = opcode; this._frag = [payload]; this._fragBytes = payload.length; continue; }
       this._deliver(opcode, payload);
     }
   }
 
   _deliver(opcode, payload) {
-    this.emit('message', opcode === OP.TEXT ? payload.toString('utf8') : payload);
+    if (opcode === OP.TEXT) {
+      try { this.emit('message', UTF8.decode(payload)); }
+      catch { this.close(1007); }
+      return;
+    }
+    this.emit('message', payload);
   }
 
   _frame(opcode, payload) {
-    if (this.socket.destroyed) return;
-    try { this.socket.write(encodeFrame(opcode, payload, this.isClient)); } catch { /* peer gone */ }
+    if (this.socket.destroyed) return false;
+    if (this.socket.writableLength > MAX_BUFFERED) { this.terminate(); return false; }
+    try { return this.socket.write(encodeFrame(opcode, payload, this.isClient)); }
+    catch { this.terminate(); return false; }
   }
 
   send(data) {
@@ -128,16 +156,26 @@ export class WebSocket extends EventEmitter {
     this._frame(OP.CLOSE, p);
     setTimeout(() => this.socket.destroy(), 200);
   }
+
+  terminate() {
+    this.socket.destroy();
+    this._down();
+  }
 }
 
 // --- server ----------------------------------------------------------------
 export class WebSocketServer extends EventEmitter {
-  constructor({ server }) {
+  constructor({ server, verifyClient = null }) {
     super();
     this.clients = new Set();
     server.on('upgrade', (req, socket, head) => {
       const key = req.headers['sec-websocket-key'];
-      if (req.headers.upgrade?.toLowerCase() !== 'websocket' || !key) {
+      let validKey = false;
+      try { validKey = Buffer.from(String(key || ''), 'base64').length === 16; } catch {}
+      if (req.headers.upgrade?.toLowerCase() !== 'websocket' ||
+          req.headers['sec-websocket-version'] !== '13' || !validKey ||
+          (verifyClient && !verifyClient(req))) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy(); return;
       }
       socket.write(
@@ -154,13 +192,24 @@ export class WebSocketServer extends EventEmitter {
     });
 
     // keepalive so idle proxies don't drop players mid-run
-    this._hb = setInterval(() => { for (const c of this.clients) c.ping(); }, 25000);
+    this._hb = setInterval(() => {
+      for (const c of this.clients) {
+        if (!c.isAlive) { c.terminate(); continue; }
+        c.isAlive = false;
+        c.ping();
+      }
+    }, 25000);
     this._hb.unref?.();
+  }
+
+  close() {
+    clearInterval(this._hb);
+    for (const client of this.clients) client.close(1001);
   }
 }
 
 // --- client (used by the test harness) -------------------------------------
-export function connectWS(url) {
+export function connectWS(url, { headers = {} } = {}) {
   const u = new URL(url);
   const ws = new EventEmitter();
   ws.readyState = 0;
@@ -170,7 +219,8 @@ export function connectWS(url) {
       `GET ${u.pathname || '/'} HTTP/1.1\r\n` +
       `Host: ${u.host}\r\n` +
       'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
-      `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`
+      `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n` +
+      Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n'
     );
   });
 
