@@ -12,11 +12,12 @@ const wire = e => ({
   f: !!(e.q & EF.FLASH), b: !!(e.q & EF.BOSS), cl: !!(e.q & EF.CLOAK),
   st: !!(e.q & EF.DIVE), sd: !!(e.q & EF.SHIELD), bu: !!(e.q & EF.BUFF),
   cp: !!(e.q & EF.CAPTIVE), sn: !!(e.q & EF.STUN), sl: !!(e.q & EF.SLOW),
-  bp: !!(e.q & EF.BURN),
+  bp: !!(e.q & EF.BURN), bo: !!(e.q & EF.BOUNTY),
 });
 import {
   PHASE, ENEMY_KIND, BULLET_KIND, STATUS, FINAL_SECTOR, bossForSector,
   canAmbush, AMBUSH_CHANCE, WORLD_H, WORLD_W, PLAYER_BAND_TOP,
+  ANOMALY, ANOMALIES, ANOMALY_CHANCE, SUPERNOVA_TIME, anomalyFor, supernovaTime,
 } from '../server/constants.js';
 import {
   UPGRADES, RARITIES, RARITY_ODDS, rarityWeights, rollOffers, getUpgrade, CONTRABAND_REQUISITION,
@@ -1459,7 +1460,7 @@ function rollOffersHas(player, risky) {
 // --- 6g. contracts ---------------------------------------------------------
 {
   ok('every contract is well formed', CONTRACTS.every(c =>
-    c.id && c.name && c.desc && c.reward &&
+    c.id && c.name && c.desc && c.reward && c.modifier && c.modifierText &&
     ['sector', 'toBoss'].includes(c.scope) &&
     typeof c.fail === 'function' && typeof c.done === 'function' &&
     typeof c.progress === 'function'));
@@ -1635,6 +1636,65 @@ function rollOffersHas(player, risky) {
 
   ok('run-end reports contracts fulfilled',
     (() => { const g = makeGame(1); g.startRun(); g.contractsDone = 3; g.finish(false); return g.finalStats.contracts === 3; })());
+
+  // The job's payout can resolve early, but its route modifier and result card
+  // belong to the whole chapter and disappear only at the next Starbase.
+  {
+    const g = dock(1);
+    g.contractOffers = [{ id: 'flawless' }];
+    ok('signing a job also signs its five-sector modifier',
+      g.acceptContract(1, 'flawless') && g.chapterModifier() === 'captives' &&
+      g.chapterContract.endLevel === 10);
+    g.level = 6;
+    g.payContract(getContract('flawless'));
+    ok('success stays on the HUD while its modifier remains active',
+      g.contract === null && g.contractState()?.done === 1 &&
+      g.contractState()?.mod && g.chapterModifier() === 'captives');
+    g.level = 10;
+    ok('the modifier includes the chapter boss', g.chapterModifier() === 'captives');
+    g.beginStarbase();
+    ok('docking clears the old result and chapter modifier',
+      g.contractState() === null && g.chapterModifier() === null);
+  }
+  {
+    const g = dock(1);
+    g.contractOffers = [{ id: 'untouched' }];
+    g.acceptContract(1, 'untouched');
+    g.contract.failed = true;
+    g.settleContract();
+    ok('failure stays visible after the objective has ended',
+      g.contract === null && g.contractState()?.f === 1 &&
+      g.chapterModifier() === 'supernovas');
+  }
+  {
+    const g = makeGame(1); g.startRun();
+    g.level = 6; g.chapterContract = { id: 'fracture', endLevel: 10 };
+    g.anomaly = null; g.ambush = false; g.spawnLevel(6);
+    ok('Fracture Line replaces grunts and removes formation artillery',
+      g.enemies.some(e => e.kind === ENEMY_KIND.SPLITTER) &&
+      g.enemies.every(e => e.kind !== ENEMY_KIND.GRUNT &&
+        e.kind !== ENEMY_KIND.BASTION && e.kind !== ENEMY_KIND.MINE_LAYER));
+    const p = g.players.get(1);
+    g.killEnemy({ x: 10, y: 10, score: 1, cores: 0, kind: ENEMY_KIND.SPLITTER }, p);
+    ok('the splitter contract tracks splitter kills', g.ctr.splitters === 1);
+  }
+  {
+    const g = makeGame(1); g.startRun();
+    g.level = 9; g.chapterContract = { id: 'bounty', endLevel: 10 };
+    g.anomaly = null; g.ambush = false; g.spawnLevel(10);
+    ok('Praetorian patrol joins even the chapter boss sector',
+      g.enemies.some(e => e.praetorian && !e.guardOf));
+    g.ambush = true; g.spawnLevel(9);
+    ok('Praetorian patrol skips an ambush', !g.enemies.some(e => e.praetorian));
+  }
+  {
+    const g = makeGame(1); g.startRun();
+    g.level = 6; g.chapterContract = { id: 'ironside', endLevel: 10 };
+    g.pickups.length = 0;
+    g.dropLoot({ x: 10, y: 10, cores: 10 }, null);
+    ok('tougher-enemy route doubles core drops',
+      g.pickups.filter(k => k.type === 'core').length === 2);
+  }
 }
 
 // --- 6h. the loadout ------------------------------------------------------
@@ -2024,8 +2084,8 @@ function rollOffersHas(player, risky) {
   {
     const [g, p] = mk();
     g.applyUpgrade(p, getUpgrade('slowrounds'));
-    ok('Tar Rounds cost three quarters of your damage',
-      Math.abs(p.stats.damage - baseStats('scout').damage * 0.25) < 1e-9);
+    ok('Grav-Anchor Warheads trade 30% bullet size for their slow',
+      Math.abs(p.stats.bulletSize - baseStats('scout').bulletSize * 0.7) < 1e-9);
     const e = dummy(g);
     e.state = 'diving'; e.dvx = 200; e.dvy = 200; e.t = 0;
     g.hurtEnemy(e, 1, p, e);
@@ -3227,6 +3287,121 @@ function rollOffersHas(player, risky) {
   }
 }
 
+// --- 6o. anomaly sectors --------------------------------------------------
+{
+  let rolled = 0, eligible = 0, illegal = 0, mismatched = 0;
+  const seen = new Set();
+  for (let seed = 1; seed <= 500; seed++) {
+    for (let sector = 1; sector <= FINAL_SECTOR; sector++) {
+      const a = anomalyFor(seed, sector);
+      if (sector >= 3 && !bossForSector(sector)) eligible++;
+      if (a) { rolled++; seen.add(a); }
+      if ((sector < 3 || bossForSector(sector)) && a) illegal++;
+      if (a !== anomalyFor(seed, sector)) mismatched++;
+    }
+  }
+  const rate = rolled / eligible;
+  ok('anomalies are deterministic and stay off opening and boss sectors',
+    illegal === 0 && mismatched === 0, `${illegal} illegal / ${mismatched} mismatched`);
+  ok('all five anomaly types are reachable', ANOMALIES.every(a => seen.has(a)), [...seen].join(', '));
+  ok('anomalies remain occasional', rate > 0.08 && rate < 0.16,
+    `${(rate * 100).toFixed(1)}% of eligible sectors`);
+  ok('the anomaly chance and Supernova deadline are declared centrally',
+    ANOMALY_CHANCE === 0.12 && SUPERNOVA_TIME === 110);
+  ok('Supernova loses twenty seconds for every pilot',
+    JSON.stringify([1, 2, 3, 4].map(supernovaTime)) === JSON.stringify([90, 70, 50, 30]));
+
+  const forced = (kind, players = 1, sector = 8) => {
+    const g = makeGame(players);
+    g.startRun();
+    g.level = sector;
+    g.anomaly = kind;
+    g.anomalyMaxTimer = kind === ANOMALY.SUPERNOVA ? supernovaTime(players) : 0;
+    g.anomalyTimer = g.anomalyMaxTimer;
+    g.anomalySpent = false;
+    g.ambush = false;
+    g.spawnLevel(sector);
+    g.phase = PHASE.COMBAT;
+    return g;
+  };
+
+  {
+    const normal = forced(null, 2);
+    const g = forced(ANOMALY.ACE, 2);
+    ok('Ace Squadron is a smaller formation than an ordinary sector',
+      g.enemies.length < normal.enemies.length, `${g.enemies.length} vs ${normal.enemies.length}`);
+    ok('every Ace Squadron hull is an Elite',
+      g.enemies.length >= 6 && g.enemies.every(e => e.kind === ENEMY_KIND.ELITE));
+    ok('the persistent anomaly state counts remaining aces',
+      g.snapshot().an?.k === ANOMALY.ACE && g.snapshot().an?.r === g.enemies.length);
+  }
+
+  {
+    const g = forced(ANOMALY.CONVOY, 2);
+    ok('Captured Convoy holds its captive Tanks for an inbound ambush wave',
+      g.enemies.every(e => !e.captive) && g.spawnQueue.length === 3 &&
+      g.spawnQueue.every(q => q.kind === ENEMY_KIND.TANK && q.captive && q.convoy));
+    ok('the captive convoy approaches as one coordinated wave',
+      new Set(g.spawnQueue.map(q => q.corner)).size === 1 &&
+      new Set(g.spawnQueue.map(q => q.packX)).size === 1);
+    const queuedSnapshot = g.snapshot();
+    ok('the persistent anomaly state counts captives that are still inbound',
+      queuedSnapshot.an?.r === 3);
+    ok('the convoy raises an ambush alarm before the captive wave arrives',
+      queuedSnapshot.ev.some(e => e.t === 'ambush'));
+    g.sectorT = Math.max(...g.spawnQueue.map(q => q.at));
+    g.stepSpawnQueue(0);
+    const captives = g.enemies.filter(e => e.captive);
+    ok('the ambush wave arrives as captive-bearing Tank raiders',
+      g.spawnQueue.length === 0 && captives.length === 3 &&
+      captives.every(e => e.kind === ENEMY_KIND.TANK && e.raider && e.convoy));
+    ok('the arriving convoy is telegraphed at the edge of the field',
+      g.events.some(e => e.t === 'incoming'));
+    const p = g.players.get(1);
+    g.killEnemy(captives[0], p);
+    g.enemies.splice(g.enemies.indexOf(captives[0]), 1);
+    ok('destroying an ambushing convoy carrier frees its wingman', p.wing.length === 1);
+    ok('the persistent anomaly state counts captives still held', g.snapshot().an?.r === 2);
+  }
+
+  {
+    const g = forced(ANOMALY.BOUNTY, 1);
+    const target = g.enemies.find(e => e.bounty);
+    const before = g.cores;
+    ok('Bounty Sector marks exactly one reinforced target',
+      !!target && g.enemies.filter(e => e.bounty).length === 1 && target.hp === target.maxHp);
+    ok('the bounty marker survives the packed enemy wire format',
+      wire(g.snapshot().es.find(e => e.i === target.id)).bo === true);
+    g.killEnemy(target, g.players.get(1));
+    g.enemies.splice(g.enemies.indexOf(target), 1);
+    ok('the marked target pays its bounty directly to the crew',
+      g.cores - before === target.bountyReward && g.events.some(e => e.t === 'bounty'));
+  }
+
+  {
+    const g = forced(ANOMALY.SUPERNOVA, 2);
+    g.lives = 6;
+    for (const p of g.players.values()) { p.shield = 9; p.invuln = 999; p.ghost = 9; }
+    g.anomalyTimer = 0.01;
+    g.stepCombat(0.02);
+    const snap = g.snapshot();
+    ok('the Supernova countdown is streamed in the persistent anomaly state',
+      snap.an?.k === ANOMALY.SUPERNOVA && snap.an?.t === 0 && snap.an?.m === 70);
+    ok('Supernova destroys every hostile without producing salvage',
+      g.enemies.length === 0 && g.spawnQueue.length === 0 && g.pickups.length === 0);
+    ok('Supernova kills every active pilot through shields, phasing and immunity',
+      [...g.players.values()].every(p => !p.alive) && g.lives === 4);
+    ok('Supernova produces one unmistakable detonation event',
+      snap.ev.some(e => e.t === 'supernova'));
+  }
+
+  {
+    const g = forced(ANOMALY.BLACKOUT);
+    ok('Blackout is carried persistently in every sector snapshot',
+      g.snapshot().an?.k === ANOMALY.BLACKOUT && g.snapshot().an?.n === 'BLACKOUT');
+  }
+}
+
 // --- 7. full 26-sector clear -> victory ------------------------------------
 {
   const g = makeGame(4);
@@ -4402,6 +4577,80 @@ function rollOffersHas(player, risky) {
     return g.shrines.length === 1 && p.choir === before &&
       g.events.some(e => e.t === 'shrine');
   })(), 'the meter is for golems and rescues — making the shrine compete meant never placing it');
+  ok('a shrine pulls in a friendly wreck and revives its pilot at one hull', (() => {
+    const [g, p] = crew(2);
+    p.charges = 1; p.choir = 0; g.useAbility(1);
+    const sh = g.shrines[0], mate = g.players.get(2);
+    mate.x = sh.x + 180; mate.y = sh.y;
+    mate.invuln = 0; mate.shield = 0; mate.hp = 1;
+    g.hurtPlayer(mate, 1);
+    const lives = g.lives;
+    for (let i = 0; i < 180 && !mate.alive; i++) g.stepHulls(DT);
+    return mate.alive && mate.hp === 1 && g.hulls.length === 0 &&
+      g.shrines.length === 0 && p.choir === 0 && g.lives === lives + 1 &&
+      g.events.some(e => e.t === 'exhume') && g.events.some(e => e.t === 'shrineoff');
+  })(), 'the charge and the shrine pay for it when a boss offers no cores');
+  ok('a shrine can pull its own dead Reliquary back', (() => {
+    const [g, p] = crew(1);
+    p.charges = 1; p.choir = 0; g.useAbility(1);
+    const sh = g.shrines[0];
+    p.x = sh.x + 170; p.y = sh.y;
+    p.invuln = 0; p.shield = 0; p.hp = 1;
+    g.hurtPlayer(p, 1);
+    for (let i = 0; i < 180 && !p.alive; i++) g.stepHulls(DT);
+    return p.alive && p.hp === 1 && g.shrines.length === 0;
+  })(), 'the shrine keeps working after its keeper falls');
+  ok('one shrine raises only one pilot before it collapses', (() => {
+    const [g, p] = crew(3);
+    p.charges = 1; p.choir = 0; g.useAbility(1);
+    const sh = g.shrines[0], mates = [g.players.get(2), g.players.get(3)];
+    mates.forEach((mate, i) => {
+      mate.x = sh.x + 110 + i * 25; mate.y = sh.y;
+      mate.invuln = 0; mate.shield = 0; mate.hp = 1;
+      g.hurtPlayer(mate, 1);
+    });
+    for (let i = 0; i < 120; i++) g.stepHulls(DT);
+    return mates.filter(m => m.alive).length === 1 && g.shrines.length === 0 &&
+      g.hulls.length === 1;
+  })(), 'it is a rescue, not a free crew-wide reset');
+  ok('the last grounded pilot is not declared lost while a shrine rescue is pending', (() => {
+    const [g, p] = crew(1);
+    p.charges = 1; p.choir = 0; g.useAbility(1);
+    const sh = g.shrines[0];
+    p.x = sh.x + 180; p.y = sh.y;
+    g.lives = 0; p.invuln = 0; p.shield = 0; p.hp = 1;
+    g.hurtPlayer(p, 1);
+    g.step(DT);
+    const waited = g.phase === PHASE.COMBAT && !g.runOver;
+    for (let i = 0; i < 180 && !p.alive; i++) g.step(DT);
+    return waited && p.alive && p.hp === 1 && g.phase !== PHASE.GAME_OVER;
+  })(), 'the shrine gets time to pull the final wreck even at zero crew lives');
+  ok('a final wipe resolves once the stranded wreck expires', (() => {
+    const [g, p] = crew(1);
+    p.charges = 1; p.choir = 0; g.useAbility(1);
+    const sh = g.shrines[0];
+    p.x = sh.x + SHRINE.r + 100; p.y = sh.y;
+    g.lives = 0; p.invuln = 0; p.shield = 0; p.hp = 1;
+    g.hurtPlayer(p, 1);
+    g.hulls[0].t = DT / 2;
+    g.step(DT);
+    const waited = g.phase === PHASE.COMBAT && !g.runOver && g.hulls.length === 0;
+    g.step(DT);
+    return waited && g.phase === PHASE.GAME_OVER && g.runOver;
+  })());
+  ok('a final wipe also resolves once its shrine gutters out', (() => {
+    const [g, p] = crew(1);
+    p.charges = 1; p.choir = 0; g.useAbility(1);
+    const sh = g.shrines[0];
+    p.x = sh.x + SHRINE.r + 100; p.y = sh.y;
+    g.lives = 0; p.invuln = 0; p.shield = 0; p.hp = 1;
+    g.hurtPlayer(p, 1);
+    sh.t = DT / 2;
+    g.step(DT);
+    const waited = g.phase === PHASE.COMBAT && !g.runOver && g.shrines.length === 0;
+    g.step(DT);
+    return waited && g.phase === PHASE.GAME_OVER && g.runOver;
+  })());
   ok('a follow-up raises one amalgam at the Reliquary without breaking the shrine', (() => {
     const [g, p] = crew(1);
     p.charges = 1; p.abT = 0;
@@ -5942,6 +6191,10 @@ function rollOffersHas(player, risky) {
   ok('the race and both secret hulls have awards',
     ['throne_race', 'reliquary_unlocked', 'lastlight_unlocked']
       .every(id => ACHIEVEMENT_IDS.includes(id)));
+  ok('The Last Light unlock award is Piercing Oblivion',
+    ACHIEVEMENTS.find(a => a.id === 'lastlight_unlocked')?.name === 'Piercing Oblivion');
+  ok('the Reliquary unlock award is Memento Mori',
+    ACHIEVEMENTS.find(a => a.id === 'reliquary_unlocked')?.name === 'Memento Mori');
 
   const run = (opts = {}) => {
     const g = new Game({ seed: 12, ...opts });
@@ -6075,6 +6328,26 @@ function rollOffersHas(player, risky) {
     g.stepLightTurrets(p, DT, false, false, 1);
     return g.pbullets.length === 2 && p.ll.turretA.turretL !== p.ll.turretA.turretR;
   })());
+  ok('Crown turrets engage beyond their old 330px range', (() => {
+    const [g, p] = make();
+    g.enemies.push({ x: p.x, y: p.y - 420, r: 10, hp: 10, maxHp: 10 });
+    g.stepLightTurrets(p, DT, false, false, 1);
+    return LAST_LIGHT.turretRange >= 500 && g.pbullets.length === 2;
+  })());
+  ok('Crown rounds disperse around the target bearing', (() => {
+    const [g, p] = make();
+    const target = { x: p.x, y: p.y - 420, r: 10, hp: 10, maxHp: 10 };
+    g.enemies.push(target);
+    g.rng = () => 1; // maximum positive deviation, deterministic
+    g.stepLightTurrets(p, DT, false, false, 1);
+    return g.pbullets.length === 2 && ['turretL', 'turretR'].every((id, i) => {
+      const socket = LAST_LIGHT.parts.find(x => x.id === id);
+      const bearing = Math.atan2(target.y - p.y - socket.y, target.x - p.x - socket.x);
+      const shot = Math.atan2(g.pbullets[i].vy, g.pbullets[i].vx);
+      return Math.abs(shot - bearing - LAST_LIGHT.turretSpread) < 1e-9 &&
+        Math.abs(p.ll.turretA[id] - shot) < 1e-9;
+    });
+  })(), `±${(LAST_LIGHT.turretSpread * 180 / Math.PI).toFixed(1)}°`);
   ok('the main cannon is deliberate while Crown fire is rapid and light', (() => {
     const b = baseStats('lastlight');
     return b.fireRate === 1.5 && LAST_LIGHT.turretRate >= 6 && LAST_LIGHT.turretDamage <= 0.16;

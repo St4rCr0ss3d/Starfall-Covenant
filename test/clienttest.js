@@ -608,7 +608,10 @@ ok('all four crew colours are defined in css and js',
     'it must not be discoverable by scrolling the hangar');
   ok('and each secret turns up behind its own cover, for someone who owns it',
     /function flipSecret\(secret, owned\) \{[\s\S]{0,80}?if \(!owned\) return;/.test(client) &&
-    /secretCover: 'vanguard'/.test(ships) && /secretCover: 'scout'/.test(ships));
+    /secretCover: 'bulwark'/.test(ships) && /secretCover: 'scout'/.test(ships));
+  ok('the Reliquary uses a starter hull as its cover',
+    /id: 'reliquary'[\s\S]{0,100}?secretCover: 'bulwark'/.test(ships) &&
+    /double-click the BULWARK/.test(client));
   ok('the card turns over in the lobby as well as the hangar', (() => {
     const hits = (client.match(/secretForCover\(el\.dataset\.cover\)/g) || []).length;
     return hits >= 2 && /renderLobbyShips\(\);\n\}/.test(client.slice(client.indexOf('function flipSecret')));
@@ -996,6 +999,18 @@ ok('all four crew colours are defined in css and js',
     /hb\.k > 1/.test(render) && /hb\.as/.test(render));
   ok('an ambush gets its own alarm treatment',
     /case 'ambush'/.test(render) && /case 'ambush'/.test(audio) && /AMBUSH/.test(render));
+  ok('anomaly sectors keep a persistent alert on every HUD layout',
+    /drawAnomalyAlert\(s\)/.test(render) && /ANOMALY ·/.test(render) &&
+    /if \(!this\.hudOnCanvas\) return/.test(render));
+  ok('Blackout limits the local pilot to a visibility bubble',
+    /drawAnomalyField/.test(render) && /s\.an\.k === 'blackout'/.test(render) &&
+    /createRadialGradient\(x, y, 95/.test(render));
+  ok('Bounty targets have a packed wire flag and visible marker',
+    /BOUNTY: 1024/.test(await fs.readFile(path.join(ROOT, 'public', 'protocol.js'), 'utf8')) &&
+    /EF\.BOUNTY/.test(client) && /fillText\('BOUNTY'/.test(render));
+  ok('Supernova has a live countdown, field warning, detonation cue and sound',
+    /DETONATION IN/.test(render) && /s\.an\.k === 'supernova'/.test(render) &&
+    /case 'supernova'/.test(render) && /case 'supernova'/.test(audio));
   ok('the Starbase clock waits for the first undock', /sbCountdown/.test(client));
   ok('no placeholder text sits where the clock will be', !/NO RUSH/.test(client));
   ok('the bar has its own backdrop art',
