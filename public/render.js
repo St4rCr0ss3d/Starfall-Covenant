@@ -460,6 +460,15 @@ export class Renderer {
         case 'medal': this.burst(e.x, e.y, '#ffd23d', 40, 300, 1.2, 3.5); this.flash = 0.3; break;
         case 'starbase': this.flash = 0.25; break;
         case 'ambush': this.flash = 0.6; this.shake = 20; this.alarm = 3.2; break;
+        case 'bounty':
+          this.ring(e.x, e.y, '#ffd23d', 180, 0.8);
+          this.burst(e.x, e.y, '#ffd23d', 32, 280, 0.9, 3);
+          break;
+        case 'supernova':
+          this.flash = 2.5; this.shake = 55; this.alarm = 5;
+          this.ring(e.x, e.y, '#fff4b0', 760, 1.4);
+          this.burst(e.x, e.y, '#ff9f43', 90, 650, 1.6, 6);
+          break;
         case 'ascend':
           this.flash = 0.9; this.shake = 34; this.alarm = 4;
           this.ring(e.x, e.y, '#ffd23d', 520, 1.1);
@@ -894,6 +903,7 @@ export class Renderer {
     this.drawRings(dt);
     this.drawArcs(dt);
     this.drawWarns(dt);
+    this.drawAnomalyField(s, localId);
     this.frame(ctx);
     this.drawHUD(s, localId, dt);
 
@@ -907,6 +917,33 @@ export class Renderer {
     ctx.strokeStyle = 'rgba(61,245,255,.16)';
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, WORLD_W - 2, WORLD_H - 2);
+  }
+
+  /** World-space anomaly treatment, deliberately painted beneath the HUD. */
+  drawAnomalyField(s, localId) {
+    if (!s.an) return;
+    const ctx = this.ctx;
+    if (s.an.k === 'blackout') {
+      const me = s.ps.find(p => p.i === localId);
+      const x = me?.x ?? WORLD_W / 2, y = me?.y ?? WORLD_H * 0.72;
+      const g = ctx.createRadialGradient(x, y, 95, x, y, 480);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(0.28, 'rgba(0,0,0,.08)');
+      g.addColorStop(0.62, 'rgba(0,0,0,.72)');
+      g.addColorStop(1, 'rgba(0,0,0,.94)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    } else if (s.an.k === 'supernova') {
+      const urgency = 1 - Math.max(0, Math.min(1, (s.an.t || 0) / (s.an.m || 110)));
+      const pulse = (0.025 + urgency * 0.13) * (0.65 + 0.35 * Math.sin(this.t * (4 + urgency * 10)));
+      const g = ctx.createRadialGradient(WORLD_W / 2, WORLD_H * 0.2, 0,
+        WORLD_W / 2, WORLD_H * 0.2, WORLD_W * 0.75);
+      g.addColorStop(0, `rgba(255,245,180,${pulse * 1.5})`);
+      g.addColorStop(0.4, `rgba(255,110,35,${pulse})`);
+      g.addColorStop(1, 'rgba(255,40,10,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1610,6 +1647,24 @@ export class Renderer {
         ctx.fillText('CAPTIVE', e.x, e.y - r - 16);
       }
 
+      if (e.bo) {
+        const pulse = 0.65 + 0.35 * Math.sin(this.t * 7);
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.rotate(this.t * 0.45);
+        ctx.strokeStyle = `rgba(255,210,61,${pulse})`;
+        ctx.lineWidth = 2;
+        ctx.shadowBlur = 16; ctx.shadowColor = '#ffd23d';
+        ctx.setLineDash([8, 5]);
+        ctx.strokeRect(-r - 11, -r - 11, (r + 11) * 2, (r + 11) * 2);
+        ctx.setLineDash([]);
+        ctx.restore();
+        ctx.font = '600 9px Orbitron, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffd23d';
+        ctx.fillText('BOUNTY', e.x, e.y - r - 20);
+      }
+
       // status riders
       if (e.bp) {   // burning
         for (let i = 0; i < 2; i++) {
@@ -2225,6 +2280,7 @@ export class Renderer {
     this.alarm = this.alarm || 0;
     if (s.hb) this.drawBossBar(s.hb);
     this.drawBanner(s, dtHud);
+    this.drawAnomalyAlert(s);
 
     // the side panels carry the stats when they're on screen
     if (!this.hudOnCanvas) return;
@@ -2271,11 +2327,16 @@ export class Renderer {
       const top = s.gq > 0 ? 92 : 74;
       const bad = s.ct.f;
       ctx.font = '600 10px Orbitron, sans-serif';
-      ctx.fillStyle = bad ? '#ff5a7a' : '#ffd23d';
+      ctx.fillStyle = bad ? '#ff5a7a' : s.ct.done ? '#8cff4d' : '#ffd23d';
       ctx.fillText(`CONTRACT · ${s.ct.n.toUpperCase()}`, 20, top);
       ctx.font = '400 12px Chakra Petch, sans-serif';
       ctx.fillStyle = bad ? 'rgba(255,90,122,.8)' : '#7d90a8';
       ctx.fillText(s.ct.p, 20, top + 16);
+      if (s.ct.mod) {
+        ctx.font = '400 10px Chakra Petch, sans-serif';
+        ctx.fillStyle = '#ffd23d';
+        ctx.fillText(s.ct.mod, 20, top + 32);
+      }
     }
 
     // shared lives
@@ -2334,6 +2395,38 @@ export class Renderer {
       }
     }
 
+  }
+
+  /** A pinned warning: unlike the sector banner, it never fades while active. */
+  drawAnomalyAlert(s) {
+    const a = s.an;
+    if (!a) return;
+    const ctx = this.ctx;
+    const details = {
+      blackout: 'LOCAL VISIBILITY ONLY',
+      ace: `${a.r || 0} ACES REMAIN`,
+      convoy: `${a.r || 0} CAPTIVES REMAIN`,
+      bounty: a.r > 0 ? `TARGET ACTIVE · ${a.r} CORE BOUNTY` : 'BOUNTY CLAIMED',
+      supernova: `DETONATION IN ${Math.max(0, a.t || 0).toFixed(1)}s`,
+    };
+    const danger = a.k === 'supernova';
+    const y = s.hb ? 86 : s.rc?.on ? 64 : 18;
+    const w = 390, h = 38, x = WORLD_W / 2 - w / 2;
+    const pulse = danger ? 0.72 + 0.28 * Math.sin(this.t * 10) : 1;
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = danger ? 'rgba(55,8,4,.88)' : 'rgba(5,10,22,.88)';
+    ctx.strokeStyle = danger ? '#ff5a3c' : '#ffd23d';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
+    ctx.textAlign = 'center';
+    ctx.font = '800 11px Orbitron, sans-serif';
+    ctx.fillStyle = danger ? '#ff9b63' : '#ffd23d';
+    ctx.fillText(`ANOMALY · ${a.n}`, WORLD_W / 2, y + 14);
+    ctx.font = '600 9px Orbitron, sans-serif';
+    ctx.fillStyle = danger ? '#fff0d0' : '#9fb0c6';
+    ctx.fillText(details[a.k] || '', WORLD_W / 2, y + 29);
+    ctx.restore();
   }
 
   /** Sector banner and the ambush alarm wash. */

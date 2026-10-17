@@ -387,10 +387,13 @@ h4.stripped{color:#ff3b2f;text-decoration:line-through}
 .contractslot .empty{font-size:10px;color:#44586e;letter-spacing:.12em}
 .contractslot.live{border-color:rgba(255,210,61,.45);background:rgba(255,210,61,.07)}
 .contractslot.failed{border-color:rgba(255,90,122,.5);background:rgba(255,90,122,.07)}
+.contractslot.fulfilled{border-color:rgba(140,255,77,.5);background:rgba(140,255,77,.07)}
 .contractslot .cname{font-family:'Orbitron',sans-serif;font-size:11px;color:#ffd23d;line-height:1.3}
 .contractslot.failed .cname{color:#ff5a7a}
+.contractslot.fulfilled .cname{color:#8cff4d}
 .contractslot .cprog{font-size:10px;color:var(--dim);margin-top:5px}
 .contractslot .cscope{font-size:8px;letter-spacing:.2em;color:var(--dim);margin-top:4px}
+.contractslot .cmod{font-size:9px;color:#ffd23d;margin-top:7px;line-height:1.35}
 
 /* refit list */
 .refits{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -763,7 +766,7 @@ input:focus{border-color:var(--cy);box-shadow:0 0 18px rgba(61,245,255,.25)}
 #btnQuality{min-width:74px;font-variant-numeric:tabular-nums}
 
 /* ---- settings tab ------------------------------------------------------ */
-/* the hull that hides behind the Vanguard */
+/* secret hull cards */
 .card.ship.secret{
   border-color:#a86bff;
   background:linear-gradient(160deg,rgba(90,40,150,.35),rgba(20,8,40,.55));
@@ -778,7 +781,7 @@ input:focus{border-color:var(--cy);box-shadow:0 0 18px rgba(61,245,255,.25)}
 }
 .card.ship.secret-lastlight b{color:#f6ff8a;text-shadow:0 0 12px rgba(239,255,50,.72)}
 .card.ship.secret-lastlight .ability{color:#efff72}
-.card.ship[data-cover="vanguard"],.card.ship[data-cover="scout"]{cursor:pointer}
+.card.ship[data-cover="bulwark"],.card.ship[data-cover="scout"]{cursor:pointer}
 
 .qualpick{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 4px}
 .qualpick button{

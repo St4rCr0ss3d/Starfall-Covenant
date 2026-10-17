@@ -187,7 +187,7 @@ function handle(m) {
       // earned at the Throne, and announced the moment it is
       toast(m.ship === 'lastlight'
         ? 'THE SUN REMEMBERS YOU — double-click the SCOUT'
-        : 'SOMETHING FOLLOWED YOU BACK — double-click the VANGUARD');
+        : 'SOMETHING FOLLOWED YOU BACK — double-click the BULWARK');
       break;
 
     case 'profile':
@@ -458,7 +458,7 @@ function interpolated() {
       m: e.m ?? e.h,                      // omitted means it is at full health
       f: q & EF.FLASH, b: q & EF.BOSS, cl: q & EF.CLOAK, st: q & EF.DIVE,
       sd: q & EF.SHIELD, bu: q & EF.BUFF, cp: q & EF.CAPTIVE,
-      sn: q & EF.STUN, sl: q & EF.SLOW, bp: q & EF.BURN,
+      sn: q & EF.STUN, sl: q & EF.SLOW, bp: q & EF.BURN, bo: q & EF.BOUNTY,
     };
   });
 
@@ -1696,10 +1696,13 @@ function updateHud(s) {
     hudLast.ct = JSON.stringify(s.ct);
     slot.classList.toggle('live', !!s.ct && !s.ct.f);
     slot.classList.toggle('failed', !!s.ct?.f);
+    slot.classList.toggle('fulfilled', !!s.ct?.done);
     slot.innerHTML = s.ct
       ? `<h4>CONTRACT</h4><div class="cname">${s.ct.n}</div>
          <div class="cprog">${s.ct.p}</div>
-         <div class="cscope">${s.ct.s === 'sector' ? 'THIS SECTOR' : 'UNTIL THE NEXT BOSS'}</div>`
+         <div class="cscope">${s.ct.done || s.ct.f ? 'RESULT HELD UNTIL STARBASE' :
+           s.ct.s === 'sector' ? 'OBJECTIVE: THIS SECTOR' : 'OBJECTIVE: UNTIL THE NEXT BOSS'}</div>
+         <div class="cmod">${s.ct.mod}</div>`
       : '<h4>CONTRACT</h4><div class="empty">NONE SIGNED</div>';
   }
 
@@ -1792,6 +1795,7 @@ function renderStarbase() {
       <span class="rar">${sb.contract.s === 'sector' ? 'THIS SECTOR' : 'UNTIL THE NEXT BOSS'}</span>
       <b>${sb.contract.n}</b>
       <p class="prog">${sb.contract.p}</p>
+      <p class="note">${sb.contract.n === 'Regicide' ? 'FINAL SECTOR' : 'NEXT 5 SECTORS'}: ${sb.contract.mod}</p>
     </div>`;
   } else if (sb.contractOffers?.length) {
     $('#sbContractHead').textContent = 'CONTRACT BOARD';
@@ -1799,6 +1803,7 @@ function renderStarbase() {
       <div class="ucard contract" data-contract="${c.id}">
         <span class="rar">${c.scope === 'sector' ? 'THIS SECTOR' : 'UNTIL THE NEXT BOSS'}</span>
         <b>${c.name}</b><p>${c.desc}</p>
+        <p class="note">${c.id === 'regicide' ? 'FINAL SECTOR' : 'NEXT 5 SECTORS'}: ${c.modifier}</p>
         <span class="price gold">${c.reward}</span>
       </div>`).join('');
   } else {

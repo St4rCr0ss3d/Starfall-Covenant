@@ -69,6 +69,25 @@ One player clicks **CREATE CREW** and shares the 4-letter code. Everyone else ty
 | 25 | **The Viziers** | **Two of them, at once.** Neither fights straight: they split into **decoys** identical to the real thing, **cloak** and reappear elsewhere, seed **proximity mines**, and cast **sabotage rings** — a circle of bolts pinned around a pilot that sweeps like a saw for a beat and then looses inward at wherever that pilot has got to. They deal no damage but knock a system offline: jammed weapons, scrambled steering or fouled engines. Thrown straight they were the easiest thing in the fight to sidestep, and a Vizier that rolled them three times running was giving you ten seconds off. Now you cannot dodge by standing still, you cannot dodge by running straight, and anyone else caught inside the ring has to leave *through* it. They pool one health bar, and the encounter still pays a single medal. |
 | 26 | **The Emperor** | Starts with the Warden's kit and gains another boss's arsenal at every phase break. Empty its health bar and it does not die — it **ascends**, refilling into a second, harder stage that runs every kit at once, hits roughly twice as hard, and folds **raider ambush packs** into the throne room while you fight. Throughout, it fires **Starfall** on a clock of its own: a long, unmistakable tell, then three or more walls of fire from the throne, each a full ring with a single gap that moves between waves. It runs *beside* the kit rotation rather than inside it — the throne inherits three arsenals, so it can honestly roll three harmless sabotage volleys in a row, and a final boss should never get a quiet minute by accident. |
 
+### Anomaly sectors
+
+Starting in sector 3, roughly **one eligible sector in eight** is replaced by one of five seeded
+anomalies. They never replace bosses or combine with an ambush. A pinned alert remains on screen
+for the entire sector; in Throne Race, both crews receive the same anomaly.
+
+- **Blackout** restricts the view to a visibility bubble around your own ship.
+- **Ace Squadron** replaces the normal formation with a smaller flight made entirely of Elites.
+- **Captured Convoy** opens on an armed escort before a coordinated ambush wave of captive-bearing
+  Tanks sweeps in from the edge. Destroying a carrier before it escapes frees its wingman through
+  the normal rescue system.
+- **Bounty Sector** reinforces and marks one target. Destroy it to bank the displayed core bounty
+  directly for the crew.
+- **Supernova** begins at 110 seconds, then loses 20 seconds for every pilot in the crew: 90
+  seconds solo, 70 with two pilots, 50 with three, and 30 in a full lobby. When it reaches zero
+  the star destroys every enemy
+  without salvage and kills every active pilot, ignoring shields, phasing and damage immunity.
+  Those deaths still consume shared crew lives normally.
+
 ### Ambushes
 
 Roughly **one sector in eight** turns out to be an ambush instead of a formation fight — it's
@@ -223,13 +242,16 @@ They also arrive phased when hired and get a grace window at the start of every 
 wingman bought at the Starbase isn't shot off your wing in the opening seconds of the next one.
 
 **Contracts** are a single crew-wide job taken from the board each visit — free to sign, but
-you only get one, and everyone's actions count toward it. Some are judged on the very next
-sector (clear it without losing a life; without taking a scratch; without losing a wingman;
-inside 75 seconds), others run **until the next boss falls** (140 kills, 900 cores banked,
-12 support/artillery kills, at most one life lost). They pay out either a **rare requisition**
-— the next draft or Starbase shelf stocks rares only — or a straight scrap payout. Blow the
-condition and the contract fails the instant you blow it; the HUD tells you the moment it's
-gone.
+you only get one, and everyone's actions count toward it. Each card now also previews an
+encounter modifier for the **next five sectors**, including the next boss. The modifier lasts
+for the whole chapter even if the job succeeds or fails early. Routes can bring more captive
+Tanks, Supernovas, Blackouts or ambushes; trade a smaller formation for more Elites; add a
+Praetorian patrol to non-ambush sectors; alter enemy hull and core drops; or replace Grunts
+with Splitters while removing artillery. Some objectives are judged on the next sector,
+others run until the next boss. A successful job still pays its requisition, cores or medal;
+the HUD keeps the **FULFILLED** or **FAILED** card and the active modifier visible until the
+next Starbase, where both reset for a fresh choice. The final Regicide card covers only the
+Emperor sector and adds 10% Emperor hull.
 
 ### Two currencies
 
@@ -260,7 +282,7 @@ than a personal one.
 
 Not on the roster, not in the hangar, and not listed here in any way you can act on. It is handed
 out for **reaching the Throne and losing there** — a defeat that pays. Once you have it, the
-Vanguard's card turns over on a double-click and shows something purple underneath.
+Bulwark's card turns over on a double-click and shows something purple underneath.
 
 **Two hull.** The thinnest ship in the fleet, with the worst gun in it — 4.2 dps, below every
 open-roster hull. Every point of her value is in things a damage model cannot express.
@@ -310,6 +332,14 @@ for the duration. A short press still performs the normal Requiem action.
 The shrine is a salvage rig, so **Salvage Magnet widens it** exactly as it widens the pilot's own
 pickup radius. It would be strange for the machine she built to ignore her own kit.
 
+It also pulls friendly wrecks inside that radius. The first wreck to reach the shrine is revived
+at **one hull** through the normal Reliquary rescue rules, after which the shrine collapses. This
+costs no Choir—the Requiem charge and the one-use shrine are the price—so it remains useful in boss
+arenas without rank-and-file cores. A life is refunded only when that wreck actually spent one.
+If the crew-life pool is empty and the last pilot falls, the run remains alive while a shrine and
+their wreck are both still present, giving the final pull time to complete. If either expires first,
+the wipe resolves normally.
+
 #### The Last Light — *secret*
 
 Defeat the Emperor with the shared crew-life counter at **exactly zero** and every pilot present
@@ -322,8 +352,9 @@ citadel, wing roots, and engines all meet—rather than a cloud of satellites. E
 real collision socket; when it is destroyed, that attached section of silhouette and hitbox
 disappears along with its hull point and capability.
 
-- **Crown Battery:** independent port and starboard auto-turrets. Each mount tracks its own nearby
-  contact and fires automatically at six light rounds per second, independent of the main cannon.
+- **Crown Battery:** independent port and starboard auto-turrets. Each mount tracks contacts out
+  to 500px and fires six light rounds per second, independent of the main cannon. Shots disperse
+  by up to 0.12 radians (about 7°), making the extended reach less precise.
 - **Noon Lens:** gives the core gun piercing, 50% damage and size, and greater velocity and reach.
 - **Seraph Array:** two berths per wing, for four fighters total. Each sortie crosses the field in a
   pincer and fires repeatedly at 2.55 rounds per second. A fighter destroyed in flight takes eight

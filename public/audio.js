@@ -891,6 +891,8 @@ export class AudioDirector {
         case 'payout': this.play(e.up ? 'payout' : 'payoutdown', 1); break;
         case 'gift': this.play('gift', own ? 1 : 0.6); break;
         case 'ambush': this.play('ambush', 1); break;
+        case 'bounty': this.play('medal', 1); break;
+        case 'supernova': this.play('boomBoss', 1); break;
         case 'ascend': this.play('ascend', 1); break;
         case 'pincer': this.play('pincer', 0.7); break;
         case 'rescue': this.play('rescue', 1); break;

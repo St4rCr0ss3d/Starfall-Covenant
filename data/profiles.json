@@ -2721,19 +2721,51 @@
     },
     "0147c7db-0888-4ea5-9856-f1bbf47e91ad": {
       "name": "colin",
-      "medals": 0,
-      "unlocked": [],
-      "equipped": [],
+      "medals": 1,
+      "unlocked": [
+        "m_life",
+        "m_speed"
+      ],
+      "equipped": [
+        "m_life",
+        "m_speed"
+      ],
       "ships": [
         "scout",
-        "bulwark"
+        "bulwark",
+        "reliquary",
+        "gaggle"
       ],
-      "best": 0,
-      "runs": 0,
-      "achievements": []
+      "best": 26,
+      "runs": 4,
+      "achievements": [
+        "warden",
+        "preator",
+        "vizier",
+        "reliquary_unlocked"
+      ]
     },
     "88d74520-fefa-44fd-be1f-6a81fdcbd368": {
-      "name": "Jim",
+      "name": "Colin",
+      "medals": 1,
+      "unlocked": [
+        "m_life"
+      ],
+      "equipped": [
+        "m_life"
+      ],
+      "ships": [
+        "scout",
+        "bulwark"
+      ],
+      "best": 14,
+      "runs": 2,
+      "achievements": [
+        "warden"
+      ]
+    },
+    "2e5d5782-afa8-49f8-b918-9dd5bafd5611": {
+      "name": "Pilot",
       "medals": 0,
       "unlocked": [],
       "equipped": [],
@@ -2743,9 +2775,11 @@
       ],
       "best": 0,
       "runs": 0,
-      "achievements": []
+      "achievements": [
+        "warden"
+      ]
     },
-    "2e5d5782-afa8-49f8-b918-9dd5bafd5611": {
+    "1c092f57-bc8c-4dec-8b8e-6774a33d2719": {
       "name": "Pilot",
       "medals": 0,
       "unlocked": [],
