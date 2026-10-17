@@ -38,12 +38,12 @@ export const ACHIEVEMENTS = [
     desc: 'Win a Throne Race',
   },
   {
-    id: 'reliquary_unlocked', name: 'Something Followed You Back',
+    id: 'reliquary_unlocked', name: 'Memento Mori',
     desc: 'Unlock the Reliquary',
     personal: true,
   },
   {
-    id: 'lastlight_unlocked', name: 'The Sun Remembers',
+    id: 'lastlight_unlocked', name: 'Piercing Oblivion',
     desc: 'Unlock The Last Light',
     personal: true,
   },

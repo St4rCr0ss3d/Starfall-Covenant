@@ -102,6 +102,48 @@ export const BOSS = {
  */
 export const AMBUSH_CHANCE = 0.13;
 
+// Anomalies are seeded from the run and sector rather than the simulation's
+// live RNG stream. Two Throne Race crews therefore receive the same anomaly
+// even after their combat decisions have consumed different random numbers.
+export const ANOMALY = Object.freeze({
+  BLACKOUT: 'blackout',
+  ACE: 'ace',
+  CONVOY: 'convoy',
+  BOUNTY: 'bounty',
+  SUPERNOVA: 'supernova',
+});
+export const ANOMALIES = Object.freeze(Object.values(ANOMALY));
+export const ANOMALY_CHANCE = 0.12;
+export const SUPERNOVA_TIME = 110;
+export const SUPERNOVA_PLAYER_PENALTY = 20;
+
+export function supernovaTime(playerCount) {
+  const pilots = Math.max(1, Math.min(MAX_PLAYERS, playerCount | 0));
+  return Math.max(20, SUPERNOVA_TIME - pilots * SUPERNOVA_PLAYER_PENALTY);
+}
+
+function sectorRoll(seed, sector, salt = 0) {
+  let x = ((seed | 0) ^ Math.imul(sector | 0, 0x6d2b79f5) ^ salt) >>> 0;
+  x ^= x >>> 16; x = Math.imul(x, 0x7feb352d);
+  x ^= x >>> 15; x = Math.imul(x, 0x846ca68b);
+  x ^= x >>> 16;
+  return (x >>> 0) / 4294967296;
+}
+
+export function anomalyFor(seed, sector, boosted = null) {
+  if (sector < 3 || bossForSector(sector) !== null) return null;
+  if (sectorRoll(seed, sector) < ANOMALY_CHANCE) {
+    return ANOMALIES[Math.min(ANOMALIES.length - 1,
+      Math.floor(sectorRoll(seed, sector, 0x51f15e5d) * ANOMALIES.length))];
+  }
+  // A signed contract can add one specific anomaly without perturbing the
+  // normal seeded roll (important for fair, replayable Throne Races).
+  if (boosted === ANOMALY.SUPERNOVA || boosted === ANOMALY.BLACKOUT) {
+    return sectorRoll(seed, sector, 0x2ac47d31) < 0.10 ? boosted : null;
+  }
+  return null;
+}
+
 export function canAmbush(n) {
   return n >= 3 && bossForSector(n) === null;
 }

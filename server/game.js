@@ -5,6 +5,7 @@
 import {
   WORLD_W, WORLD_H, PLAYER_BAND_TOP, PHASE, ENEMY_KIND, BULLET_KIND, STATUS,
   MAX_PLAYERS, FINAL_SECTOR, bossForSector, canAmbush, AMBUSH_CHANCE, BOSS_NAMES, difficultyOf,
+  ANOMALY, anomalyFor, supernovaTime,
 } from './constants.js';
 import {
   baseStats, shipById, abilityFor, MAX_CHARGES, FIGHTER,
@@ -132,6 +133,14 @@ const SHIELD_REGEN_HOLD = 4;
 // A Tank now and then flies with a captured escort you can free by killing it.
 const CAPTIVE_CHANCE = 0.09;
 
+const ANOMALY_NAMES = Object.freeze({
+  [ANOMALY.BLACKOUT]: 'BLACKOUT',
+  [ANOMALY.ACE]: 'ACE SQUADRON',
+  [ANOMALY.CONVOY]: 'CAPTURED CONVOY',
+  [ANOMALY.BOUNTY]: 'BOUNTY SECTOR',
+  [ANOMALY.SUPERNOVA]: 'SUPERNOVA',
+});
+
 // Mines steer hardest while far away, then their guidance fades inside the
 // approach. Linear braking grows with age until they settle and lock in place.
 const MINE_MOTION = {
@@ -192,6 +201,10 @@ export class Game {
     this.formT = 0;
     this.diveTimer = 2;
     this.banner = '';
+    this.anomaly = null;
+    this.anomalyTimer = 0;
+    this.anomalyMaxTimer = 0;
+    this.anomalySpent = false;
     this.runOver = false;
     this.finalStats = null;
     this.bossRef = null;
@@ -203,6 +216,8 @@ export class Game {
     // contracts
     this.contract = null;
     this.contractOffers = [];
+    this.chapterContract = null;
+    this.contractResult = null;
     this.rareRequisition = false;
     this.invested = 0; this.sbPayout = null;
     this.awards = new Set(); this.investCount = 0; this.tipCount = 0;
@@ -212,7 +227,7 @@ export class Game {
   }
 
   freshCounters() {
-    return { lives: 0, hull: 0, kills: 0, cores: 0, wing: 0, priority: 0 };
+    return { lives: 0, hull: 0, kills: 0, cores: 0, wing: 0, priority: 0, splitters: 0 };
   }
 
   id() { return this.nextId++; }
@@ -523,6 +538,10 @@ export class Game {
     this.finalStats = null;
     this.bossRef = null;
     this.ambush = false;
+    this.anomaly = null;
+    this.anomalyTimer = 0;
+    this.anomalyMaxTimer = 0;
+    this.anomalySpent = false;
     this.formT = 0;
     this.diveTimer = 2;
     this.banner = '';
@@ -532,6 +551,8 @@ export class Game {
     this.sbOrder = [];
     this.contract = null;
     this.contractOffers = [];
+    this.chapterContract = null;
+    this.contractResult = null;
     this.rareRequisition = false;
     this.invested = 0; this.sbPayout = null;
     this.awards = new Set(); this.investCount = 0; this.tipCount = 0;
@@ -564,6 +585,8 @@ export class Game {
     this.level = Math.max(0, checkpoint | 0);
     this.contract = null;
     this.contractOffers = [];
+    this.chapterContract = null;
+    this.contractResult = null;
     this.rareRequisition = false;
     this.invested = 0;
     this.sbPayout = null;
@@ -602,11 +625,21 @@ export class Game {
     this.phaseTimer = 2.0;
     this.sectorT = 0;
     const boss = bossForSector(this.level);
-    // roll for an ambush before the banner is written
-    this.ambush = !boss && canAmbush(this.level) && this.rng() < AMBUSH_CHANCE;
+    const modifier = this.chapterModifier();
+    this.anomaly = anomalyFor(this.seed, this.level,
+      modifier === 'supernovas' ? ANOMALY.SUPERNOVA
+        : modifier === 'blackouts' ? ANOMALY.BLACKOUT : null);
+    this.anomalyMaxTimer = this.anomaly === ANOMALY.SUPERNOVA
+      ? supernovaTime(this.players.size) : 0;
+    this.anomalyTimer = this.anomalyMaxTimer;
+    this.anomalySpent = false;
+    // An anomaly owns the sector; it never stacks with a running battle.
+    this.ambush = !boss && !this.anomaly && canAmbush(this.level) &&
+      this.rng() < (modifier === 'ambushes' ? 0.35 : AMBUSH_CHANCE);
     this.banner = boss ? `SECTOR ${this.level} — ${BOSS_NAMES[boss]}`
       : this.ambush ? 'AMBUSH INCOMING!'
-        : `SECTOR ${this.level}`;
+        : this.anomaly ? `SECTOR ${this.level} — ${ANOMALY_NAMES[this.anomaly]}`
+          : `SECTOR ${this.level}`;
     if (this.ambush) this.emit('ambush', {});
     this.ebullets.length = 0;
     for (const p of this.players.values()) {
@@ -648,7 +681,9 @@ export class Game {
 
   spawnLevel(n) {
     const pc = Math.max(1, this.players.size);
-    const hpMult = (1 + (n - 1) * 0.19) * (0.7 + 0.3 * pc);
+    const modifier = this.chapterModifier();
+    const hpMult = (1 + (n - 1) * 0.19) * (0.7 + 0.3 * pc) *
+      (modifier === 'lean' ? 0.75 : modifier === 'rich' ? 1.35 : 1);
     const spMult = 1 + (n - 1) * 0.03;
     this.enemies.length = 0;
     this.spawnQueue = [];
@@ -667,9 +702,10 @@ export class Game {
         a.driftPhase = 0; b.driftPhase = Math.PI;
         a.trickT = 3; b.trickT = 6;
         this.bossRef = a;
+        if (modifier === 'praetorian') this.spawnPatrolPraetorian(hpMult, spMult);
         return;
       }
-      this.spawnBoss(bossId, tier, hpMult, spMult);
+      this.spawnBoss(bossId, tier, hpMult * (modifier === 'imperial_hull' ? 1.10 : 1), spMult);
       // A light escort screen, except for the Emperor which stands alone.
       // This row is the *only* thing hard mode changes about a boss fight —
       // the boss itself, and everything it summons, is untouched.
@@ -680,10 +716,21 @@ export class Game {
           this.spawnFormationEnemy(kind, c + 2, 0, cols + 4, hpMult, spMult, c);
         }
       }
+      if (modifier === 'praetorian') this.spawnPatrolPraetorian(hpMult, spMult);
       return;
     }
 
     if (this.ambush) { this.buildGauntlet(n, hpMult, spMult); return; }
+    if (this.anomaly === ANOMALY.ACE) {
+      this.spawnAceSquadron(n, hpMult, spMult);
+      if (modifier === 'praetorian') this.spawnPatrolPraetorian(hpMult, spMult);
+      return;
+    }
+    if (this.anomaly === ANOMALY.CONVOY) {
+      this.spawnCapturedConvoy(n, hpMult, spMult);
+      if (modifier === 'praetorian') this.spawnPatrolPraetorian(hpMult, spMult);
+      return;
+    }
 
     const cols = Math.min(10, 6 + Math.floor(n / 3));
     const rows = Math.min(5, 2 + Math.floor((n + 1) / 3));
@@ -695,6 +742,7 @@ export class Game {
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
+        if (modifier === 'elite_screen' && (r + c) % 3 === 0) continue;
         let kind = ENEMY_KIND.GRUNT;
         const roll = this.rng();
 
@@ -720,9 +768,130 @@ export class Game {
 
         if (n >= 5 && roll > 0.94 && !SUPPORT_KINDS.has(kind)) kind = ENEMY_KIND.TANK;
         if (n >= 10 && roll > 0.98 && !SUPPORT_KINDS.has(kind)) kind = ENEMY_KIND.ELITE;
-        kind = this.promoteKind(kind, n);
+        if (modifier === 'splitters' && kind === ENEMY_KIND.GRUNT)
+          kind = ENEMY_KIND.SPLITTER;
+        // The whole point of this route is a reliable Splitter line, even
+        // late in the run when normal promotions thin rank-and-file hulls.
+        if (!(modifier === 'splitters' && kind === ENEMY_KIND.SPLITTER))
+          kind = this.promoteKind(kind, n);
+        if (modifier === 'captives' && !SUPPORT_KINDS.has(kind) && roll > 0.67 && roll < 0.82)
+          kind = ENEMY_KIND.TANK;
+        if (modifier === 'elite_screen' && !SUPPORT_KINDS.has(kind) && roll > 0.68)
+          kind = ENEMY_KIND.ELITE;
+        if (modifier === 'splitters') {
+          if (kind === ENEMY_KIND.GRUNT) kind = ENEMY_KIND.SPLITTER;
+          if (kind === ENEMY_KIND.BASTION || kind === ENEMY_KIND.MINE_LAYER)
+            kind = ENEMY_KIND.SHOOTER;
+        }
         this.spawnFormationEnemy(kind, c, r, cols, hpMult, spMult, order++);
       }
+    }
+    if (this.anomaly === ANOMALY.BOUNTY) this.markBounty();
+    if (modifier === 'praetorian') this.spawnPatrolPraetorian(hpMult, spMult);
+  }
+
+  spawnPatrolPraetorian(hpMult, spMult) {
+    const e = this.spawnFormationEnemy(ENEMY_KIND.PRAETORIAN, 0, 0, 1,
+      hpMult, spMult, this.enemies.length);
+    e.state = 'guard';
+    e.praetorian = true;
+    e.x = e.sx;
+    e.y = -60;
+    e.sy = 155;
+  }
+
+  /** A small, dense screen made entirely from the established Elite hull. */
+  spawnAceSquadron(n, hpMult, spMult) {
+    const count = Math.min(8, 4 + this.players.size + Math.floor(n / 10));
+    const cols = Math.min(4, count);
+    for (let i = 0; i < count; i++) {
+      this.spawnFormationEnemy(ENEMY_KIND.ELITE, i % cols, Math.floor(i / cols), cols,
+        hpMult * 0.9, spMult * 1.08, i);
+    }
+  }
+
+  /** An escort screen followed by one ambushing wave of captive-bearing Tanks. */
+  spawnCapturedConvoy(n, hpMult, spMult) {
+    const carriers = Math.min(4, Math.max(2, this.players.size + 1));
+    const escorts = carriers + 2;
+    const corner = (this.rng() * 4) | 0;
+    const packX = WORLD_W * (0.34 + this.rng() * 0.32);
+    const packY = 125 + this.rng() * 90;
+
+    for (let i = 0; i < escorts; i++) {
+      this.spawnFormationEnemy(n >= 9 ? ENEMY_KIND.SHOOTER : ENEMY_KIND.WEAVER,
+        i, 0, escorts, hpMult * 0.82, spMult, i);
+    }
+
+    // Keep the prisoners off-screen until the escort has had time to settle.
+    // One corner, hull type and waypoint make this read as a deliberate convoy
+    // ambush rather than a few unrelated Tanks joining the formation.
+    for (let i = 0; i < carriers; i++) {
+      this.spawnQueue.push({
+        at: 2.4 + i * 0.14,
+        corner, kind: ENEMY_KIND.TANK,
+        packX, packY, slot: i, burst: carriers,
+        hpMult: hpMult * 0.88, spMult,
+        captive: true, convoy: true,
+        warned: false,
+      });
+    }
+    this.emit('ambush', {});
+  }
+
+  /** Reinforce one ordinary target and attach a guaranteed crew payout. */
+  markBounty() {
+    const pool = this.enemies.filter(e => !e.isBoss && !SUPPORT_KINDS.has(e.kind));
+    if (!pool.length) return;
+    const e = pool[(this.rng() * pool.length) | 0];
+    e.bounty = true;
+    e.bountyReward = Math.round((90 + this.level * 12) * this.coreMult);
+    e.maxHp = Math.max(e.maxHp + 1, Math.round(e.maxHp * 1.8));
+    e.hp = e.maxHp;
+    e.r += 5;
+    e.score += 180 * this.level;
+  }
+
+  anomalyState() {
+    if (!this.anomaly) return null;
+    const out = { k: this.anomaly, n: ANOMALY_NAMES[this.anomaly] };
+    if (this.anomaly === ANOMALY.SUPERNOVA) {
+      out.t = +Math.max(0, this.anomalyTimer).toFixed(1);
+      out.m = this.anomalyMaxTimer;
+    } else if (this.anomaly === ANOMALY.CONVOY) {
+      out.r = this.enemies.filter(e => e.captive).length
+        + this.spawnQueue.filter(q => q.captive).length;
+    } else if (this.anomaly === ANOMALY.ACE) {
+      out.r = this.enemies.filter(e => e.kind === ENEMY_KIND.ELITE).length;
+    } else if (this.anomaly === ANOMALY.BOUNTY) {
+      const target = this.enemies.find(e => e.bounty);
+      out.r = target ? target.bountyReward : 0;
+    }
+    return out;
+  }
+
+  /**
+   * The deadline is absolute: phasing, shields and post-hit immunity cannot
+   * shelter a hull from a star. Death still flows through hurtPlayer so shared
+   * lives, Last Light's two-life cost, wrecks and respawns remain honest.
+   */
+  detonateSupernova() {
+    if (this.anomalySpent) return;
+    this.anomalySpent = true;
+    this.anomalyTimer = 0;
+    this.emit('supernova', { x: WORLD_W / 2, y: WORLD_H * 0.35 });
+    this.enemies.length = 0;
+    this.spawnQueue.length = 0;
+    this.pbullets.length = 0;
+    this.ebullets.length = 0;
+    this.pickups.length = 0;
+    for (const p of this.players.values()) {
+      if (!p.alive || p.out) continue;
+      p.invuln = 0;
+      p.ghost = 0;
+      p.shield = 0;
+      if (p.ll) p.ll.mantle = 0;
+      this.hurtPlayer(p, Math.max(p.stats.maxHp, LAST_LIGHT.parts.length + 1) + 10);
     }
   }
 
@@ -811,7 +980,12 @@ export class Game {
   }
 
   spawnRaider(q) {
-    const a = ARCHETYPES[q.kind];
+    const modifier = this.chapterModifier();
+    const kind = modifier === 'splitters' && q.kind === ENEMY_KIND.GRUNT
+      ? ENEMY_KIND.SPLITTER
+      : modifier === 'splitters' && (q.kind === ENEMY_KIND.BASTION || q.kind === ENEMY_KIND.MINE_LAYER)
+        ? ENEMY_KIND.SHOOTER : q.kind;
+    const a = ARCHETYPES[kind];
     const c = CORNERS[q.corner];
     const hp = Math.max(1, Math.round(a.hp * q.hpMult));
     // the pack shares a waypoint, each raider offset a little within it
@@ -819,8 +993,8 @@ export class Game {
     const off = (q.slot ?? 0) - ((q.burst ?? 1) - 1) / 2;
     const midX = clamp((q.packX ?? WORLD_W / 2) + off * spread, 120, WORLD_W - 120);
     const midY = clamp((q.packY ?? 160) + Math.abs(off) * 18, 90, WORLD_H * 0.45);
-    this.addEnemy({
-      id: this.id(), kind: q.kind, r: a.r,
+    return this.addEnemy({
+      id: this.id(), kind, r: a.r,
       hp, maxHp: hp,
       speed: a.speed * q.spMult * 0.82,        // raiders fly a touch slower now
       x: c.x, y: c.y, vx: 0, vy: 0,
@@ -838,6 +1012,9 @@ export class Game {
       score: a.score, cores: a.cores,
       shielded: 0, buffed: 0,
       stunT: 0, slowT: 0, burnT: 0, burnD: 0,
+      captive: !!q.captive || (modifier === 'captives' && kind === ENEMY_KIND.TANK &&
+        this.rng() < 0.24),
+      convoy: !!q.convoy,
       flash: 0, raider: true,
     });
   }
@@ -876,11 +1053,16 @@ export class Game {
   }
 
   spawnFormationEnemy(kind, col, row, cols, hpMult, spMult, order) {
+    if (this.chapterModifier() === 'splitters') {
+      if (kind === ENEMY_KIND.GRUNT) kind = ENEMY_KIND.SPLITTER;
+      if (kind === ENEMY_KIND.BASTION || kind === ENEMY_KIND.MINE_LAYER)
+        kind = ENEMY_KIND.SHOOTER;
+    }
     const a = ARCHETYPES[kind];
     const slot = this.slotPos(col, row, cols);
     const fromLeft = order % 2 === 0;
     const hp = Math.max(1, Math.round(a.hp * hpMult));
-    this.addEnemy({
+    return this.addEnemy({
       id: this.id(), kind, r: a.r,
       hp, maxHp: hp,
       speed: a.speed * spMult,
@@ -900,7 +1082,8 @@ export class Game {
       shielded: 0, buffed: 0,
       stunT: 0, slowT: 0, burnT: 0, burnD: 0,
       // a rare Tank is hauling a captured escort — free it by killing the Tank
-      captive: kind === ENEMY_KIND.TANK && this.rng() < CAPTIVE_CHANCE,
+      captive: kind === ENEMY_KIND.TANK && this.rng() <
+        (this.chapterModifier() === 'captives' ? 0.24 : CAPTIVE_CHANCE),
       flash: 0,
     });
   }
@@ -1108,6 +1291,11 @@ export class Game {
   }
 
   // -- contracts -----------------------------------------------------------
+  chapterModifier() {
+    if (!this.chapterContract || this.level > this.chapterContract.endLevel) return null;
+    return getContract(this.chapterContract.id)?.modifier || null;
+  }
+
   acceptContract(playerId, id) {
     if (this.phase !== PHASE.STARBASE || this.contract) return false;
     if (this.coopetition && this.sbOrder[0] !== playerId) return false;
@@ -1115,6 +1303,8 @@ export class Game {
     const c = getContract(id);
     if (!c) return false;
     this.contract = { id: c.id, sectorsHeld: 0 };
+    this.chapterContract = { id: c.id, endLevel: Math.min(FINAL_SECTOR, this.level + 5) };
+    this.contractResult = null;
     this.ctr = this.freshCounters();
     this.contractOffers = [];
     this.emit('contract', { p: playerId });
@@ -1146,7 +1336,8 @@ export class Game {
       return;
     }
     if (this.contract.failed || finished) {
-      this.emit('contractfail', {});
+      if (!this.contract.failed) this.emit('contractfail', {});
+      this.contractResult = { id: c.id, outcome: 'FAILED' };
       this.contract = null;
     }
   }
@@ -1161,25 +1352,34 @@ export class Game {
       const v = typeof c.reward.v === 'function' ? c.reward.v(this) : c.reward.v;
       this.cores += v;
     }
+    this.contractResult = { id: c.id, outcome: 'FULFILLED' };
     this.contract = null;
     this.emit('contractdone', { k: c.reward.kind });
   }
 
   contractState() {
-    if (!this.contract) return null;
-    const c = getContract(this.contract.id);
+    const id = this.contract?.id || this.contractResult?.id;
+    if (!id) return null;
+    const c = getContract(id);
     if (!c) return null;
+    const outcome = this.contractResult?.outcome || (this.contract?.failed ? 'FAILED' : null);
     return {
       n: c.name,
-      p: this.contract.failed ? 'FAILED' : c.progress(this),
-      f: this.contract.failed ? 1 : 0,
+      p: outcome || c.progress(this),
+      f: outcome === 'FAILED' ? 1 : 0,
+      done: outcome === 'FULFILLED' ? 1 : 0,
       s: c.scope,
+      mod: c.modifierText,
+      left: this.chapterContract ? Math.max(0, this.chapterContract.endLevel - this.level) : 0,
     };
   }
 
   // -- starbase ------------------------------------------------------------
   beginStarbase() {
     this.phase = PHASE.STARBASE;
+    // The previous chapter's card and encounter rules end only on docking.
+    this.chapterContract = null;
+    this.contractResult = null;
     // No clock until somebody calls it. Shore leave lasts as long as the crew
     // wants; the countdown only starts when the first pilot undocks.
     this.sbCountdown = false;
@@ -1414,6 +1614,10 @@ export class Game {
   stepCombat(dt) {
     this.formT += dt;
     this.sectorT += dt;
+    if (this.anomaly === ANOMALY.SUPERNOVA && !this.anomalySpent) {
+      this.anomalyTimer -= dt;
+      if (this.anomalyTimer <= 0) this.detonateSupernova();
+    }
     for (let i = this.beams.length - 1; i >= 0; i--) {
       this.beams[i].t -= dt;
       if (this.beams[i].t <= 0) this.beams.splice(i, 1);
@@ -1628,7 +1832,15 @@ export class Game {
       }
     }
 
-    if (!this.runOver && this.players.size > 0 &&
+    // A planted Requiem shrine gets the chance to finish pulling the last
+    // wreck even after the crew-life pool is empty. The run stays alive only
+    // while both halves of that possible rescue still exist; once the wreck
+    // or the shrine expires there is genuinely nobody left to bring back.
+    const shrineRescuePending = this.shrines.length > 0 && this.hulls.some(h => {
+      const owner = this.players.get(h.owner);
+      return owner && !owner.alive;
+    });
+    if (!this.runOver && this.players.size > 0 && !shrineRescuePending &&
         [...this.players.values()].every(p => p.out)) {
       this.phase = PHASE.GAME_OVER;
       this.finish(false);
@@ -1752,13 +1964,17 @@ export class Game {
       // Each Crown mount belongs to itself: it keeps a separate bearing and
       // engages whenever it has a contact, whether or not the main gun fires.
       if (!target) { p.ll.turretA[id] = -Math.PI / 2; continue; }
-      const dx = target.x - x, dy = target.y - y, d = Math.hypot(dx, dy) || 1;
+      const dx = target.x - x, dy = target.y - y;
       const aim = Math.atan2(dy, dx);
       p.ll.turretA[id] = aim;
       if (p.ll.turretT[id] > 0) continue;
+      // Long-range Crown fire is suppressive rather than pinpoint accurate.
+      // Each mount visibly follows the bearing of the shot it actually fires.
+      const shotAim = aim + (this.rng() * 2 - 1) * LAST_LIGHT.turretSpread;
+      p.ll.turretA[id] = shotAim;
       const spd = p.stats.bulletSpeed * 0.9;
-      const mx = x + Math.cos(aim) * 15, my = y + Math.sin(aim) * 15;
-      this.spawnPlayerBullet(p, mx, my, dx / d * spd, dy / d * spd,
+      const mx = x + Math.cos(shotAim) * 15, my = y + Math.sin(shotAim) * 15;
+      this.spawnPlayerBullet(p, mx, my, Math.cos(shotAim) * spd, Math.sin(shotAim) * spd,
         p.stats.damage * dmgMult * LAST_LIGHT.turretDamage, p.stats.bulletSize * LAST_LIGHT.turretSize);
       p.ll.turretT[id] = 1 / LAST_LIGHT.turretRate;
       this.addParadox(p, LAST_LIGHT.paradoxTurret);
@@ -2429,6 +2645,23 @@ export class Game {
     this.emit('hulldrop', { x: p.x, y: p.y, c: p.colorIdx });
   }
 
+  /** Restore the pilot recorded by a wreck, using the shared Reliquary rules. */
+  reviveHull(h) {
+    const owner = this.players.get(h.owner);
+    if (!owner || owner.alive) return false;
+    owner.alive = true; owner.out = false;
+    owner.hp = 1; owner.respawn = 0; owner.invuln = 120;
+    owner.lightHalfRespawn = false;
+    this.coreOnlyLastLight(owner);
+    owner.x = h.x; owner.y = h.y;
+    // Only refund a life that was actually spent. A pilot grounded with an
+    // empty pool can still be raised, but cannot manufacture a life from it.
+    if (h.paid) this.lives += (h.paid === true ? 1 : h.paid);
+    this.emit('exhume', { x: h.x, y: h.y, c: owner.colorIdx });
+    this.emit('spawn', { x: h.x, y: h.y, c: owner.colorIdx });
+    return true;
+  }
+
   /**
    * Her whole kit, on one clock: raise a wall while standing still, walk the
    * golems she already has, and pull crewmates out of their wrecks.
@@ -2518,31 +2751,51 @@ export class Game {
       if (!owner || owner.alive) { this.hulls.splice(i, 1); continue; }
 
       const cost = reviveCost(this.level);
+      let raised = false;
       for (const p of this.alivePlayers()) {
         if (!p.stats.reliquary || p.choir < cost) continue;
         if (dist2(p.x, p.y, h.x, h.y) > 30 * 30) continue;
         p.choir -= cost;
-        owner.alive = true; owner.out = false;
-        owner.hp = 1; owner.respawn = 0; owner.invuln = 120;
-        owner.lightHalfRespawn = false;
-        this.coreOnlyLastLight(owner);
-        owner.x = h.x; owner.y = h.y;
-        // only refunded if one was actually spent — a pilot who went down with
-        // the pool already empty was never charged for it
-        if (h.paid) this.lives += (h.paid === true ? 1 : h.paid);
-        this.emit('exhume', { x: h.x, y: h.y, c: owner.colorIdx });
-        this.emit('spawn', { x: h.x, y: h.y, c: owner.colorIdx });
-        this.hulls.splice(i, 1);
+        raised = this.reviveHull(h);
+        if (raised) this.hulls.splice(i, 1);
         break;
+      }
+      if (raised) continue;
+
+      // A standing shrine is a second rescue route for boss arenas where
+      // there may be no rank-and-file cores to fund a hands-on exhumation.
+      // Several shrines can coexist, so one wreck is claimed by the nearest
+      // shrine in range rather than being tugged in conflicting directions.
+      let shrine = null, shrineD2 = Infinity;
+      for (const sh of this.shrines) {
+        const keeper = this.players.get(sh.owner);
+        const reach = SHRINE.r * (keeper?.stats?.magnet ?? 1);
+        sh.r = Math.round(reach);
+        const d2 = dist2(h.x, h.y, sh.x, sh.y);
+        if (d2 <= reach * reach && d2 < shrineD2) { shrine = sh; shrineD2 = d2; }
+      }
+      if (!shrine) continue;
+
+      const d = Math.sqrt(shrineD2) || 1;
+      const pull = Math.min(d, SHRINE.pull * dt);
+      h.x += ((shrine.x - h.x) / d) * pull;
+      h.y += ((shrine.y - h.y) / d) * pull;
+      if (d - pull > 22 || !this.reviveHull(h)) continue;
+
+      this.hulls.splice(i, 1);
+      const si = this.shrines.indexOf(shrine);
+      if (si >= 0) {
+        this.emit('shrineoff', { x: shrine.x, y: shrine.y, c: shrine.c });
+        this.shrines.splice(si, 1);
       }
     }
   }
 
   /**
    * The shrine. It drags every core on the field into itself, banks them for
-   * the crew, and pays the crew back in bodies for every few it swallows —
-   * which makes the Reliquary the only hull that profits from other people's
-   * kills rather than her own.
+   * the crew, and pays the crew back in bodies for every few it swallows. Its
+   * wreck rescue is handled by stepHulls so each wreck chooses one nearest
+   * shrine instead of being pulled several ways at once.
    */
   stepShrines(dt) {
     for (let i = this.shrines.length - 1; i >= 0; i--) {
@@ -2942,7 +3195,9 @@ export class Game {
       e.x += (tx - e.x) * Math.min(1, dt * 2.4);
       e.y += (ty - e.y) * Math.min(1, dt * 2.4);
     } else {
-      e.y += 40 * dt;
+      // A contract patrol has no boss to orbit; hold a visible firing lane.
+      e.x += ((e.sx ?? WORLD_W / 2) + Math.sin(e.t * 0.8) * 115 - e.x) * Math.min(1, dt * 1.8);
+      e.y += ((e.sy ?? 155) - e.y) * Math.min(1, dt * 2.4);
     }
     if (!alive.length) return;
     e.fireT -= dt * (e.buffed ? CANTOR_RATE : 1);
@@ -3220,10 +3475,15 @@ export class Game {
     if (e.barren) return;                  // a summoned escort pays nothing
     const luck = byPlayer?.stats.luck || 0;
     if (e.cores > 0) {
-      this.pickups.push({
-        id: this.id(), x: e.x, y: e.y, vx: (this.rng() - 0.5) * 60, vy: 40,
-        type: 'core', v: Math.round(e.cores * (1 + luck * 0.5)), life: 12,
-      });
+      const modifier = this.chapterModifier();
+      const drops = modifier === 'rich' ? 2
+        : modifier === 'lean' ? (this.rng() < 0.5 ? 1 : 0) : 1;
+      for (let i = 0; i < drops; i++) {
+        this.pickups.push({
+          id: this.id(), x: e.x + i * 12, y: e.y, vx: (this.rng() - 0.5) * 60, vy: 40,
+          type: 'core', v: Math.round(e.cores * (1 + luck * 0.5)), life: 12,
+        });
+      }
     }
     // crew lives now only ever come from bosses (or the starbase)
     if (e.isBoss && !e.decoy) {
@@ -3246,9 +3506,16 @@ export class Game {
     this.score += e.score;
     if (byPlayer) { byPlayer.score += e.score; byPlayer.kills++; }
 
+    if (e.bounty && e.bountyReward > 0) {
+      this.cores += e.bountyReward;
+      this.ctr.cores += e.bountyReward;
+      this.emit('bounty', { x: e.x, y: e.y, v: e.bountyReward });
+    }
+
     if (e.decoy) { this.emit('decoypop', { x: e.x, y: e.y, r: e.r }); return; }
 
     this.ctr.kills++;
+    if (e.kind === ENEMY_KIND.SPLITTER) this.ctr.splitters++;
     if (e.kind === ENEMY_KIND.WARDER || e.kind === ENEMY_KIND.CANTOR || e.kind === ENEMY_KIND.BASTION) {
       this.ctr.priority++;
     }
@@ -3676,6 +3943,7 @@ export class Game {
       md: this.medals,
       bn: this.banner,
       bs: boss ? boss.bt : null,
+      an: this.anomalyState(),
       gq: this.spawnQueue.length,
       cd: this.sbCountdown ? 1 : 0,
       ct: this.contractState(),
@@ -3776,7 +4044,8 @@ export class Game {
           | (e.captive ? EF.CAPTIVE : 0)
           | (e.stunT > 0 ? EF.STUN : 0)
           | (e.slowT > 0 ? EF.SLOW : 0)
-          | (e.burnT > 0 ? EF.BURN : 0);
+          | (e.burnT > 0 ? EF.BURN : 0)
+          | (e.bounty ? EF.BOUNTY : 0);
         const o = { i: e.id, k: e.kind, x: Math.round(e.x), y: Math.round(e.y), r: e.r, h };
         if (m !== h) o.m = m;                 // a full-health enemy implies it
         if (q) o.q = q;

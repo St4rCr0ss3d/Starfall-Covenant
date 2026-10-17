@@ -7,6 +7,7 @@
 //            'toBoss'  runs until the next boss sector is cleared
 //   fail(g)  checked every tick — a blown contract dies immediately
 //   done(g)  checked when a sector is cleared
+//   modifier  chapter-wide encounter rule, lasting through the next boss
 //   reward   { kind: 'rare' }  the next draft / shelf stocks rares only
 //            { kind: 'cores', v(g) } a straight scrap payout
 // ---------------------------------------------------------------------------
@@ -22,6 +23,7 @@ const UNCOMMON = { kind: 'uncommon' };
 export const CONTRACTS = [
   {
     id: 'flawless', name: 'Flawless Sortie', scope: 'sector', reward: UNCOMMON,
+    modifier: 'captives', modifierText: 'More Tanks; more captured wingmen',
     desc: 'Clear the next sector without the crew losing a single life',
     fail: g => g.ctr.lives > 0,
     done: () => true,
@@ -29,6 +31,7 @@ export const CONTRACTS = [
   },
   {
     id: 'untouched', name: 'Untouchable', scope: 'sector', reward: RARE,
+    modifier: 'supernovas', modifierText: 'Supernovas are more likely',
     desc: 'Clear the next sector without any pilot taking hull damage',
     fail: g => g.ctr.hull > 0,
     done: () => true,
@@ -36,6 +39,7 @@ export const CONTRACTS = [
   },
   {
     id: 'escort', name: 'Escort Duty', scope: 'sector', reward: UNCOMMON,
+    modifier: 'elite_screen', modifierText: 'Fewer hostiles, more Elites',
     desc: 'Clear the next sector with every hired wingman still flying',
     requires: g => [...g.players.values()].some(p => p.wing.length > 0),
     fail: g => g.ctr.wing > 0,
@@ -44,6 +48,7 @@ export const CONTRACTS = [
   },
   {
     id: 'blitz', name: 'Blitz Clause', scope: 'sector', reward: cores(g => 420 + g.level * 30),
+    modifier: 'ambushes', modifierText: 'Ambushes are more likely',
     desc: 'Clear the next sector inside 75 seconds',
     limit: 75,
     fail: g => g.sectorT > 75 && g.enemies.length > 0,
@@ -52,6 +57,7 @@ export const CONTRACTS = [
   },
   {
     id: 'bounty', name: 'Bounty Run', scope: 'toBoss', reward: cores(g => 600 + g.level * 40),
+    modifier: 'praetorian', modifierText: 'A Praetorian patrols every non-ambush sector',
     desc: 'Destroy 140 hostiles before the next boss falls',
     target: 140,
     fail: () => false,
@@ -60,6 +66,7 @@ export const CONTRACTS = [
   },
   {
     id: 'salvage', name: 'Salvage Quota', scope: 'toBoss', reward: UNCOMMON,
+    modifier: 'lean', modifierText: 'Enemies have less hull; half as many core drops',
     desc: 'Bank 900 cores before the next boss falls',
     target: 900,
     fail: () => false,
@@ -68,6 +75,7 @@ export const CONTRACTS = [
   },
   {
     id: 'ironside', name: 'Ironside Clause', scope: 'toBoss', reward: RARE,
+    modifier: 'rich', modifierText: 'Enemies have more hull; double core drops',
     desc: 'Reach the next boss having lost no more than one crew life',
     fail: g => g.ctr.lives > 1,
     done: g => g.ctr.lives <= 1,
@@ -75,6 +83,7 @@ export const CONTRACTS = [
   },
   {
     id: 'headhunter', name: 'Headhunter', scope: 'toBoss', reward: cores(g => 500 + g.level * 35),
+    modifier: 'blackouts', modifierText: 'Blackouts are more likely',
     desc: 'Destroy 12 support and artillery hostiles before the next boss',
     target: 12,
     fail: () => false,
@@ -82,10 +91,20 @@ export const CONTRACTS = [
     progress: g => `${g.ctr.priority} / 12 priority kills`,
   },
   {
+    id: 'fracture', name: 'Fracture Line', scope: 'toBoss', reward: RARE,
+    modifier: 'splitters', modifierText: 'Grunts become Splitters; no artillery',
+    desc: 'Destroy 35 Splitters before the next boss falls',
+    target: 35,
+    fail: () => false,
+    done: g => g.ctr.splitters >= 35,
+    progress: g => `${g.ctr.splitters} / 35 Splitters destroyed`,
+  },
+  {
     // The one job on the board at the last Starbase. There is no sector after
     // this, so a cores payout would be worthless — a medal is the only reward
     // that outlives the run.
     id: 'regicide', name: 'Regicide', scope: 'toBoss', reward: { kind: 'medal', v: 1 },
+    modifier: 'imperial_hull', modifierText: 'The Emperor has 10% more hull',
     desc: 'Put the Emperor down. Paid in a medal you keep.',
     only: g => g.level + 1 >= FINAL_SECTOR,
     fail: () => false,
@@ -128,6 +147,6 @@ export function rollContracts(g, n = 2) {
 export function publicView(c, g) {
   return {
     id: c.id, name: c.name, desc: c.desc,
-    scope: c.scope, reward: rewardText(c, g),
+    scope: c.scope, reward: rewardText(c, g), modifier: c.modifierText,
   };
 }

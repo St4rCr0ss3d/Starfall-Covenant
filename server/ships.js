@@ -32,9 +32,9 @@ export const ABILITIES = {
   },
   requiem: {
     id: 'requiem', name: 'Requiem',
-    desc: 'Plants a shrine that drags every core in reach into the crew\'s bank, and throws a ' +
-      'kamikaze amalgam for every four it swallows. While it stands, tap again to raise one ' +
-      'amalgam at your hull, or hold to turn a full Choir into a Requiem charge',
+    desc: 'Plants a shrine that drags every core and wreck in. Spawns amalgam for every four ' +
+      'cores and can revive one friendly wreck. While it stands, tap again to raise one amalgam ' +
+      'at your hull. Hold to create a charge.',
   },
   sortie: {
     id: 'sortie', name: 'Full Sortie',
@@ -160,7 +160,7 @@ export const SHIPS = [
   },
   {
     id: 'reliquary', name: 'RELIQUARY', unlockCost: 0, ability: 'requiem',
-    secret: true, secretCover: 'vanguard', secretColor: 'purple',
+    secret: true, secretCover: 'bulwark', secretColor: 'purple',
     blurb: 'Two hull, a poor gun, and no interest in either. She is paid in scrap and she ' +
       'spends it on the dead: walls of reanimated wreckage, and crewmates hauled back out ' +
       'of their own.',
@@ -192,7 +192,7 @@ export const LAST_LIGHT = {
   color: '#efff32', coreR: LAST_LIGHT_CORE_R,
   parts: LAST_LIGHT_PARTS,
   lensDamage: 1.5, lensSize: 1.5, lensSpeed: 1.35, lensRange: 1.35,
-  turretRange: 330, turretRate: 6.0, turretDamage: 0.16, turretSize: 0.80,
+  turretRange: 500, turretSpread: 0.12, turretRate: 6.0, turretDamage: 0.16, turretSize: 0.80,
   engineSpeed: 0.125, engineDash: 0.20, engineDashDist: 0.15,
   jumpMin: 120, jumpMax: 560, jumpCharge: 2, jumpCooldown: 2, jumpIframes: 30,
   beaconRadius: HUD_MECHANICS.lastLightBeaconRadius, beaconRate: 0.20, beaconGrace: 2,
@@ -473,8 +473,9 @@ export function reviveCost(level) { return choirMax(level) * CHOIR.revive; }
 export function amalgamCost(level) { return choirMax(level) * CHOIR.amalgam; }
 
 // --- her shrine -------------------------------------------------------------
-// Placed, not fired. It drags every core on the field into the bank, and pays
-// the crew back in bodies for every few it swallows.
+// Placed, not fired. It drags every core on the field into the bank, pays the
+// crew back in bodies for every few it swallows, or burns itself out to pull
+// one dead crewmate back from their wreck.
 export const SHRINE = {
   r: HUD_MECHANICS.shrineRadius,
   pull: 420,          // and how fast it drags it in
