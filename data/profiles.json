@@ -2747,7 +2747,7 @@
     },
     "88d74520-fefa-44fd-be1f-6a81fdcbd368": {
       "name": "Colin",
-      "medals": 1,
+      "medals": 40,
       "unlocked": [
         "m_life"
       ],
@@ -2756,12 +2756,20 @@
       ],
       "ships": [
         "scout",
-        "bulwark"
+        "bulwark",
+        "lancer",
+        "weaver",
+        "gaggle",
+        "vanguard",
+        "reliquary",
+        "lastlight"
       ],
       "best": 14,
-      "runs": 2,
+      "runs": 4,
       "achievements": [
-        "warden"
+        "warden",
+        "reliquary_unlocked",
+        "lastlight_unlocked"
       ]
     },
     "2e5d5782-afa8-49f8-b918-9dd5bafd5611": {

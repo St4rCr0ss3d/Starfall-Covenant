@@ -370,7 +370,7 @@ ok('snapshot payload stays lean at 20Hz', bytes < 40000, `${bytes} bytes/snapsho
     ok('the starbase state reaches every client',
       bots.every(b => b.sb && b.sb.stock.length > 0),
       bots.map(b => (b.sb ? `${b.sb.stock.length} items` : 'nothing')).join(' / '));
-    ok('the shop quotes shared cores and crew lives',
+    ok('the shop quotes the pilot wallet and shared crew lives',
       typeof sb.cores === 'number' && typeof sb.lives === 'number');
     ok('a medal was banked for the boss', sb.medals >= 1, `${sb.medals} medals`);
 
@@ -378,10 +378,10 @@ ok('snapshot payload stays lean at 20Hz', bytes < 40000, `${bytes} bytes/snapsho
     const item = bots[0].sb.stock[0];
     bots[0].send({ t: 'buy', id: `up:${item.id}` });
     await sleep(400);
-    ok('buying at the starbase debits the shared pool',
+    ok('buying at the starbase debits only the buyer wallet',
       bots[0].sb.cores === before - item.cost, `${before} → ${bots[0].sb.cores}`);
-    ok('every client sees the shared balance change',
-      bots[1].sb.cores === bots[0].sb.cores, `${bots[1].sb.cores} vs ${bots[0].sb.cores}`);
+    ok('another pilot keeps their own wallet',
+      bots[1].sb.cores === before, `${bots[1].sb.cores} vs buyer ${bots[0].sb.cores}`);
     ok('sold stock disappears from the buyer\'s shelf',
       !bots[0].sb.stock.some(s => s.id === item.id));
     ok('other pilots keep their own shelves', bots[1].sb.stock.length > 0);

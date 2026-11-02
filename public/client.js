@@ -1817,16 +1817,10 @@ function renderStarbase() {
     el.onclick = () => { if (!locked) acceptContract(el.dataset.contract); });
 
   const me = (state.latest?.ps || []).find(p => p.i === state.id);
-  const shopper = state.roomPlayers.find(p => p.id === sb.turn)?.name || 'Next pilot';
-  const bought = sb.bought.length ? ` Fitted this stop: ${sb.bought.map(b => b.name).join(', ')}.` : '';
-  $('#sbHint').textContent = sb.coopetition
-    ? (locked ? `${shopper} has the Starbase. Your turn is coming.${bought}` : `Your Starbase turn. Shop, then end shopping to pass control.${bought}`)
-    : (sb.bought.length
-      ? `Fitted this stop: ${sb.bought.map(b => b.name).join(', ')}`
-      : 'Shore leave. Spend your scrap — the shelves restock differently every time.');
-  $('#btnUndock').textContent = sb.coopetition
-    ? (sb.ready ? 'TURN COMPLETE' : locked ? `WAITING FOR ${shopper.toUpperCase()}` : 'END SHOPPING')
-    : (sb.ready ? 'STANDING BY…' : 'UNDOCK');
+  $('#sbHint').textContent = sb.bought.length
+    ? `Fitted this stop: ${sb.bought.map(b => b.name).join(', ')}`
+    : 'Shore leave. Your wallet and shelves are yours; everyone may shop at once.';
+  $('#btnUndock').textContent = sb.ready ? 'STANDING BY…' : 'UNDOCK';
   $('#btnUndock').disabled = locked || !!sb.ready;
   $('#btnUndock').classList.toggle('primary', !locked && !sb.ready);
   renderSbCrew();
@@ -1837,7 +1831,7 @@ function renderSbCrew() {
   const ps = state.latest?.ps || [];
   $('#sbCrew').innerHTML = ps.map(p =>
     `<span style="border-color:${COLORS[p.c]}55;color:${p.rd ? COLORS[p.c] : '#7d90a8'}">
-      ${p.n} ${p.rd ? (state.sb?.coopetition ? '✓ done' : '✓ undocked') : state.sb?.coopetition && p.i === state.sb?.turn ? '★ shopping' : '…waiting'}</span>`).join('');
+      ${p.n} ${p.rd ? '✓ undocked' : '…shopping'}</span>`).join('');
 }
 
 // ---------------------------------------------------------------------------

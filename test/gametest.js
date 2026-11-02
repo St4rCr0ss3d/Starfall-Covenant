@@ -973,9 +973,11 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
     state.services.map(s => s.id).join(', '));
 
   const item = p.sbStock[0];
-  const beforeCores = g.cores;
+  const other = g.players.get(2);
+  const beforeCores = p.cores;
   ok('buying stock succeeds', g.buy(1, `up:${item.id}`) === true);
-  ok('the purchase is charged to the shared pool', g.cores === beforeCores - item.cost);
+  ok('the purchase is charged only to that pilot',
+    p.cores === beforeCores - item.cost && other.cores === beforeCores);
   ok('the upgrade is actually applied', p.upgradeList.some(u => u.id === item.id));
   ok('sold stock leaves the shelf', !p.sbStock.some(s => s.id === item.id));
   ok('the pilot remembers what they fitted', p.sbBought.length === 1);
@@ -1020,28 +1022,97 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
   g.cores = 100000;
   g.beginStarbase();
 
-  ok('coopetition Starbase turns use the same kill order',
-    g.sbOrder.join(',') === '2,3,1', g.sbOrder.join(','));
-  ok('waiting pilots can see the shop but it is locked',
-    g.starbaseState(g.players.get(1)).stock.length > 0 &&
-    g.starbaseState(g.players.get(1)).locked === true &&
-    g.starbaseState(g.players.get(2)).locked === false);
-  const waitingStock = g.players.get(1).sbStock[0];
-  ok('waiting pilots cannot buy upgrades or services',
-    g.buy(1, `up:${waitingStock.id}`) === false && g.buy(1, 'svc:tip') === false);
+  ok('coopetition no longer serializes Starbase shopping',
+    g.sbOrder.length === 0 && [...g.players.values()].every(p => !g.starbaseState(p).locked));
+  const firstStock = g.players.get(1).sbStock[0];
+  const secondStock = g.players.get(2).sbStock[0];
+  ok('every pilot can shop concurrently',
+    g.buy(1, `up:${firstStock.id}`) === true && g.buy(2, `up:${secondStock.id}`) === true);
   const contract = g.contractOffers[0];
-  ok('waiting pilots cannot claim a contract', g.acceptContract(1, contract.id) === false);
-  const leaderStock = g.players.get(2).sbStock[0];
-  ok('the active pilot can shop and claim a contract',
-    g.buy(2, `up:${leaderStock.id}`) === true && g.acceptContract(2, contract.id) === true);
-  g.setStarbaseReady(1, true);
-  ok('a waiting pilot cannot skip the active turn', g.sbOrder.join(',') === '2,3,1');
-  g.setStarbaseReady(2, true);
-  ok('ending shopping passes the Starbase to the next pilot', g.sbOrder.join(',') === '3,1');
-  g.setStarbaseReady(3, true);
-  g.setStarbaseReady(1, true);
-  ok('the run undocks after every sequential Starbase turn',
-    g.sbOrder.length === 0 && g.sbCountdown && g.phaseTimer <= 1);
+  ok('the first signature still claims the one crew contract',
+    g.acceptContract(3, contract.id) === true && g.acceptContract(1, contract.id) === false);
+  for (const p of g.players.values()) g.setStarbaseReady(p.id, true);
+  ok('the run undocks after everyone finishes simultaneous shopping',
+    g.sbCountdown && g.phaseTimer <= 1);
+}
+
+{
+  const standard = makeGame(4);
+  standard.startRun();
+  const collector = standard.players.get(1);
+  standard.pickups.push({ id: 9901, x: collector.x, y: collector.y, vx: 0, vy: 0,
+    type: 'core', v: 1000, life: 5 });
+  standard.stepPickups(DT);
+  ok('Standard salvage is copied into every pilot wallet',
+    [...standard.players.values()].every(p => p.cores === 1000));
+  const before = standard.players.get(2).cores;
+  standard.phase = PHASE.STARBASE;
+  standard.players.get(1).sbStock = [];
+  standard.players.get(2).sbStock = [];
+  standard.players.get(1).hp = 1;
+  standard.buy(1, 'svc:repair');
+  ok('one pilot spending does not debit anybody else',
+    standard.players.get(1).cores < before && standard.players.get(2).cores === before);
+
+  const competitive = makeGame(4);
+  competitive.coopetition = true;
+  competitive.startRun();
+  const winner = competitive.players.get(3);
+  competitive.pickups.push({ id: 9902, x: winner.x, y: winner.y, vx: 0, vy: 0,
+    type: 'core', v: 10, life: 5 });
+  competitive.stepPickups(DT);
+  ok('Coopetition salvage pays player-count value only to its collector',
+    winner.cores === 40 && [...competitive.players.values()]
+      .filter(p => p !== winner).every(p => p.cores === 0));
+}
+
+// Ram Prow follows the movement each hull actually uses, not only the old
+// `dashing` flag.
+{
+  const target = (g, x, y) => {
+    g.enemies.length = 0;
+    const e = g.spawnFormationEnemy(ENEMY_KIND.TANK, 0, 0, 1, 1, 1, 0);
+    Object.assign(e, { x, y, sx: x, sy: y, state: 'formation', t: 1, hp: 20, maxHp: 20 });
+    return e;
+  };
+  const armed = ship => {
+    const g = new Game({ seed: 91 });
+    const p = g.addPlayer(1, 'Prow', ship, {}, 0);
+    g.phase = PHASE.COMBAT; p.invuln = 0;
+    g.applyUpgrade(p, getUpgrade('dashdmg'));
+    return [g, p];
+  };
+
+  ok('Ram Prow still damages enemies swept by an ordinary dash', (() => {
+    const [g, p] = armed('bulwark');
+    p.dashing = 0.18; p.ramHits = new Set(); p.input = { r: 1 };
+    const e = target(g, p.x + 12, p.y);
+    g.stepPlayers(DT, false);
+    return e.hp === 14;
+  })());
+  ok('Ram Prow damages every enemy along a Scout blink', (() => {
+    const [g, p] = armed('scout');
+    p.x = 250; p.y = 500; p.vx = 300; p.vy = 0;
+    const e = target(g, p.x + RIFT.dist / 2, p.y);
+    g.riftJump(p);
+    return e.hp === 14;
+  })());
+  ok('Ram Prow damages every enemy along a Tactical Jump', (() => {
+    const [g, p] = armed('lastlight');
+    p.x = 250; p.y = 500; p.ll.jumpHeld = true; p.ll.jumpX = 600; p.ll.jumpY = 500;
+    p.input = { dash: 0 };
+    const e = target(g, 430, 500);
+    g.stepLastLightJump(p, DT, false, 0, 0, 2);
+    return e.hp === 14;
+  })());
+  ok('Ram Prow shocks each enemy once when it impacts a carrier field', (() => {
+    const [g, p] = armed('vanguard');
+    p.fieldT = 1; p.fieldRamHits = new Set(); p.invuln = 999;
+    const e = target(g, p.x + 80, p.y);
+    g.collide(); const once = e.hp;
+    g.collide();
+    return once === 14 && e.hp === once;
+  })());
 }
 
 // --- 6d. the medal economy -------------------------------------------------
@@ -2704,7 +2775,7 @@ function rollOffersHas(player, risky) {
     const before = g.cores;
     const held = p.charges;
     ok('a charge can be bought', g.buy(1, 'svc:charge') === true && p.charges === held + 1);
-    ok('it is charged to the shared wallet', g.cores < before);
+    ok('it is charged to the buyer wallet', g.cores < before);
     for (let i = 0; i < 5; i++) g.buy(1, 'svc:charge');
     ok('charges are capped', p.charges === MAX_CHARGES, `${p.charges}`);
     ok('and the full card greys itself out', (() => {
@@ -4011,7 +4082,7 @@ function rollOffersHas(player, risky) {
     ok('tipping is bought like any other service', g.buy(1, 'svc:tip') === true);
     ok('and is worth 2% luck', Math.abs(p.stats.luck - (luck0 + 0.02)) < 1e-9,
       `${(p.stats.luck * 100).toFixed(0)}%`);
-    ok('the crew pays for it out of shared cores', g.cores < cores0);
+    ok('the pilot pays for it out of their wallet', g.cores < cores0);
     ok('it only tips the pilot who bought the round',
       g.players.get(2).stats.luck === 0);
 
@@ -4178,7 +4249,7 @@ function rollOffersHas(player, risky) {
 
   const before = g.cores;
   ok('the crew can open one', g.buy(1, 'svc:invest') === true);
-  ok('the stake leaves the shared wallet',
+  ok('the stake leaves the investor wallet',
     g.cores === before - upgradePrice('contraband', g.level) && g.invested > 0);
   ok('and only one position at a time',
     svc(g, 'invest').disabled === true && g.buy(1, 'svc:invest') === false);

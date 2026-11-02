@@ -25,6 +25,12 @@ import { ENEMY_FLAGS as EF } from '../public/protocol.js';
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const dist2 = (ax, ay, bx, by) => { const dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; };
+const segmentDist2 = (ax, ay, bx, by, px, py) => {
+  const dx = bx - ax, dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0;
+  return dist2(ax + dx * t, ay + dy * t, px, py);
+};
 
 // Small deterministic RNG so level layouts can be replayed from a seed.
 function mulberry32(a) {
@@ -192,7 +198,7 @@ export class Game {
     this.level = 0;
     this.lives = 3;
     this.score = 0;
-    this.cores = 0;
+    this._coresSeed = 0;
     this.medals = 0;
     this.livesBought = 0;
     this.coreMult = 1;
@@ -219,7 +225,6 @@ export class Game {
     this.chapterContract = null;
     this.contractResult = null;
     this.rareRequisition = false;
-    this.invested = 0; this.sbPayout = null;
     this.awards = new Set(); this.investCount = 0; this.tipCount = 0;
     this.contractsDone = 0;
     this.sectorT = 0;
@@ -233,6 +238,46 @@ export class Game {
   id() { return this.nextId++; }
   emit(type, data) { this.events.push({ t: type, ...data }); }
   addEnemy(e) { this.enemies.push(e); return e; }
+
+  // Compatibility for the debug console and older tests. Runtime economy
+  // code uses the per-pilot helpers below; assigning here funds every wallet.
+  get cores() { return this.players.values().next().value?.cores ?? this._coresSeed; }
+  set cores(v) {
+    const n = Math.max(0, Number(v) || 0);
+    this._coresSeed = n;
+    for (const p of this.players.values()) p.cores = n;
+  }
+
+  totalCores() { return [...this.players.values()].reduce((sum, p) => sum + (p.cores || 0), 0); }
+  get invested() { return this.players.values().next().value?.invested ?? 0; }
+  set invested(v) { for (const p of this.players.values()) p.invested = Math.max(0, Number(v) || 0); }
+  get sbPayout() { return this.players.values().next().value?.sbPayout ?? null; }
+  set sbPayout(v) { for (const p of this.players.values()) p.sbPayout = v; }
+
+  /**
+   * Combat salvage is copied to every Standard wallet. In Coopetition the
+   * collector alone receives player-count times its value, preserving the
+   * same total purchasing power while making pickup ownership matter.
+   * Crew awards have no collector and pay every wallet in either mode.
+   */
+  awardCores(value, collector = null, { crew = false } = {}) {
+    const base = Math.max(0, Math.round(Number(value) || 0));
+    if (!base) return 0;
+    if (this.coopetition && collector && !crew) {
+      const paid = base * Math.max(1, this.players.size);
+      collector.cores += paid;
+      return paid;
+    }
+    this._coresSeed += base;
+    for (const p of this.players.values()) p.cores += base;
+    return base;
+  }
+
+  spendCores(p, cost) {
+    if (!p || p.cores < cost) { if (p) this.emit('nofunds', { p: p.id }); return false; }
+    p.cores -= cost;
+    return true;
+  }
 
   // -- players ------------------------------------------------------------
   addPlayer(id, name, shipId, meta, colorIdx) {
@@ -258,7 +303,8 @@ export class Game {
       requiemUsed: false, requiemCompleted: false, choirChannel: 0,
       ll: null, seraph: [],
       fx: { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 },
-      score: 0, kills: 0,
+      score: 0, kills: 0, cores: this.coopetition ? 0 : this._coresSeed,
+      invested: 0, sbPayout: null, ramHits: new Set(), fieldRamHits: new Set(),
       upgradeCounts: {},
       upgradeList: [],
       offers: null, picked: null,
@@ -277,16 +323,11 @@ export class Game {
     const wasDraftTurn = this.draftOrder[0] === id;
     this.players.delete(id);
     this.draftOrder = this.draftOrder.filter(x => x !== id);
-    this.sbOrder = this.sbOrder.filter(x => x !== id);
     if (this.coopetition && this.phase === PHASE.DRAFT && wasDraftTurn && this.draftOrder.length) {
       this.phaseTimer = 30;
     }
     if (this.coopetition && this.phase === PHASE.DRAFT && this.draftOrder.length === 0) {
       this.phaseTimer = Math.min(this.phaseTimer, 1.2);
-    }
-    if (this.coopetition && this.phase === PHASE.STARBASE && this.sbOrder.length === 0) {
-      this.sbCountdown = true;
-      this.phaseTimer = Math.min(this.phaseTimer, 1.0);
     }
   }
 
@@ -299,14 +340,6 @@ export class Game {
       p.offers = this.sharedOffers;
       this.draftOrder.push(id);
       if (queueWasEmpty) this.phaseTimer = 30;
-    }
-    if (this.phase === PHASE.STARBASE && !p.sbReady && !this.sbOrder.includes(id)) {
-      const queueWasEmpty = this.sbOrder.length === 0;
-      this.sbOrder.push(id);
-      if (queueWasEmpty) {
-        this.sbCountdown = false;
-        this.phaseTimer = STARBASE_COUNTDOWN;
-      }
     }
   }
 
@@ -340,6 +373,8 @@ export class Game {
     p.ll = null; p.seraph = []; p.lightHalfRespawn = false;
     p.fx = { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 };
     p.score = 0; p.kills = 0;
+    p.cores = 0; p.invested = 0; p.sbPayout = null;
+    p.ramHits = new Set(); p.fieldRamHits = new Set();
     p.upgradeCounts = {}; p.upgradeList = [];
     p.offers = null; p.picked = null;
     p.sbStock = null; p.sbBought = []; p.sbReady = false;
@@ -554,7 +589,6 @@ export class Game {
     this.chapterContract = null;
     this.contractResult = null;
     this.rareRequisition = false;
-    this.invested = 0; this.sbPayout = null;
     this.awards = new Set(); this.investCount = 0; this.tipCount = 0;
     this.contractsDone = 0;
     this.sectorT = 0;
@@ -588,8 +622,6 @@ export class Game {
     this.chapterContract = null;
     this.contractResult = null;
     this.rareRequisition = false;
-    this.invested = 0;
-    this.sbPayout = null;
     this.sbCountdown = false;
     this.draftOrder = [];
     this.sharedOffers = [];
@@ -603,6 +635,8 @@ export class Game {
       p.y = WORLD_H - 110; p.vx = 0; p.vy = 0;
       p.alive = true; p.out = false; p.respawn = 0; p.invuln = 180; p.ghost = 0;
       p.hp = p.stats.maxHp; p.shield = p.stats.shieldMax; p.shieldT = 0;
+      p.cores = 0; p.invested = 0; p.sbPayout = null;
+      p.ramHits = new Set(); p.fieldRamHits = new Set();
       p.fireT = 0; p.droneT = 0; p.dashT = 0; p.dashing = 0; p.riftT = 0;
       p.abT = 0; p.arcOn = false; p.arc = null; p.arcRegenT = 0;
       p.fighters = []; p.bay = Math.max(0, p.stats.bay - p.lost); p.fieldT = 0;
@@ -1298,7 +1332,6 @@ export class Game {
 
   acceptContract(playerId, id) {
     if (this.phase !== PHASE.STARBASE || this.contract) return false;
-    if (this.coopetition && this.sbOrder[0] !== playerId) return false;
     if (!this.contractOffers.some(o => o.id === id)) return false;
     const c = getContract(id);
     if (!c) return false;
@@ -1350,7 +1383,7 @@ export class Game {
       this.rareRequisition = c.reward.kind;
     } else {
       const v = typeof c.reward.v === 'function' ? c.reward.v(this) : c.reward.v;
-      this.cores += v;
+      this.awardCores(v, null, { crew: true });
     }
     this.contractResult = { id: c.id, outcome: 'FULFILLED' };
     this.contract = null;
@@ -1389,22 +1422,21 @@ export class Game {
     this.pbullets.length = 0;
     this.rifts.length = 0;          // no doors left open across a dock
     this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0;
-    // any open Starcoin position settles the moment the shutters go up
-    this.sbPayout = null;
-    if (this.invested > 0) {
-      // round the multiplier once and pay off *that*, so the figure shown to
-      // the crew is exactly the one they were paid on
-      const mult = +(INVEST_MIN + this.rng() * (INVEST_MAX - INVEST_MIN)).toFixed(2);
-      // priced off *this* Starbase, so the stake is worth more just for arriving
-      const paid = Math.round(investCost(this.level) * mult);
-      this.cores += paid;
-      this.sbPayout = { staked: this.invested, paid, mult };
-      this.invested = 0;
-      this.emit('payout', { paid, up: paid >= this.sbPayout.staked ? 1 : 0 });
-    }
-
     const rarity = this.rareRequisition || undefined;   // 'uncommon' | 'rare'
     for (const p of this.players.values()) {
+      // Starcoin positions belong to the pilot who paid for them. Every pilot
+      // can therefore hold and settle one without locking the crew out.
+      p.sbPayout = null;
+      if (p.invested > 0) {
+        // round the multiplier once and pay off *that*, so the figure shown
+        // to this pilot is exactly the one their personal position paid on.
+        const mult = +(INVEST_MIN + this.rng() * (INVEST_MAX - INVEST_MIN)).toFixed(2);
+        const paid = Math.round(investCost(this.level) * mult);
+        p.cores += paid;
+        p.sbPayout = { staked: p.invested, paid, mult };
+        p.invested = 0;
+        this.emit('payout', { p: p.id, paid, up: paid >= p.sbPayout.staked ? 1 : 0 });
+      }
       if (p.out) { p.out = false; p.alive = true; p.hp = 1; }
       p.shield = p.stats.shieldMax;          // the dock tops your barrier up
       p.shieldT = 0;
@@ -1415,7 +1447,7 @@ export class Game {
       p.sbTips = 0;                  // the bar tab is settled between visits
       p.sbFreeRerolls = p.stats.freeReroll ? 1 : 0;
     }
-    this.sbOrder = this.coopetition ? this.choiceOrder() : [];
+    this.sbOrder = [];
     if (rarity) this.rareRequisition = false;
     this.contractOffers = this.contract ? [] : rollContracts(this, 2);
     this.emit('starbase', { rare: rarity ? 1 : 0 });
@@ -1423,21 +1455,19 @@ export class Game {
 
   starbaseState(player) { return stockFor(this, player); }
 
-  /** id is either `up:<upgradeId>` or `svc:<serviceId>`. Cores are shared. */
+  /** id is either `up:<upgradeId>` or `svc:<serviceId>`. Wallets are personal. */
   buy(playerId, itemId) {
     const p = this.players.get(playerId);
     if (!p || this.phase !== PHASE.STARBASE || typeof itemId !== 'string') return false;
-    if (this.coopetition && this.sbOrder[0] !== playerId) return false;
 
     if (itemId.startsWith('up:')) {
       const upId = itemId.slice(3);
       const idx = (p.sbStock || []).findIndex(s => s.id === upId);
       if (idx < 0) return false;
       const item = p.sbStock[idx];
-      if (this.cores < item.cost) { this.emit('nofunds', { p: playerId }); return false; }
       const u = getUpgrade(upId);
       if (!u) return false;
-      this.cores -= item.cost;
+      if (!this.spendCores(p, item.cost)) return false;
       p.sbStock.splice(idx, 1);
       p.sbBought.push({ id: u.id, name: u.name });
       this.applyUpgrade(p, u);
@@ -1451,8 +1481,7 @@ export class Game {
     if (svc === 'repair') {
       if (p.hp >= p.stats.maxHp && !(p.ll?.lost.length)) return false;
       const cost = p.stats.freeRepair ? 0 : servicePrice('repair', this.level);
-      if (this.cores < cost) { this.emit('nofunds', { p: playerId }); return false; }
-      this.cores -= cost;
+      if (!this.spendCores(p, cost)) return false;
       this.healPlayer(p, 1);
       this.emit('buy', { p: playerId, k: 'repair' });
       return true;
@@ -1460,8 +1489,7 @@ export class Game {
 
     if (svc === 'life') {
       const cost = servicePrice('life', this.level, this.livesBought);
-      if (this.cores < cost) { this.emit('nofunds', { p: playerId }); return false; }
-      this.cores -= cost;
+      if (!this.spendCores(p, cost)) return false;
       this.lives += 1;
       this.livesBought += 1;
       this.emit('buy', { p: playerId, k: 'life' });
@@ -1472,8 +1500,7 @@ export class Game {
       // the same test the shop greys the card out with
       if (chargeBlocked(p)) return false;
       const cost = servicePrice('charge', this.level, p.charges);
-      if (this.cores < cost) { this.emit('nofunds', { p: playerId }); return false; }
-      this.cores -= cost;
+      if (!this.spendCores(p, cost)) return false;
       p.charges++;
       this.emit('buy', { p: playerId, k: 'charge' });
       return true;
@@ -1482,8 +1509,7 @@ export class Game {
     if (svc === 'wingman') {
       if (p.wing.length >= MAX_WINGMEN) return false;
       const cost = servicePrice('wingman', this.level, p.wingBought || 0);
-      if (this.cores < cost) { this.emit('nofunds', { p: playerId }); return false; }
-      this.cores -= cost;
+      if (!this.spendCores(p, cost)) return false;
       p.wingBought = (p.wingBought || 0) + 1;
       this.addWingman(p);
       this.emit('buy', { p: playerId, k: 'wingman' });
@@ -1493,8 +1519,7 @@ export class Game {
     if (svc === 'reroll') {
       const free = p.sbFreeRerolls > 0;
       const cost = free ? 0 : servicePrice('reroll', this.level, p.sbRerolls || 0);
-      if (this.cores < cost) { this.emit('nofunds', { p: playerId }); return false; }
-      this.cores -= cost;
+      if (!this.spendCores(p, cost)) return false;
       if (free) p.sbFreeRerolls--;
       else p.sbRerolls = (p.sbRerolls || 0) + 1;
       p.sbStock = rollStock(p, this.level, this.rng, this.stockSlotsFor(p));
@@ -1502,14 +1527,12 @@ export class Game {
       return true;
     }
 
-    // Invest in Starcoin — the crew's cores go in here and come back out at
-    // the next Starbase, somewhere between halved and doubled.
+    // Invest in Starcoin — each pilot owns one independent position.
     if (svc === 'invest') {
-      if (this.invested > 0 || this.level + 1 >= FINAL_SECTOR) return false;
+      if (p.invested > 0 || this.level + 1 >= FINAL_SECTOR) return false;
       const cost = investCost(this.level);
-      if (this.cores < cost) { this.emit('nofunds', { p: playerId }); return false; }
-      this.cores -= cost;
-      this.invested = cost;
+      if (!this.spendCores(p, cost)) return false;
+      p.invested = cost;
       this.investCount++;
       if (this.investCount >= 3) this.award('speculator');
       this.emit('buy', { p: playerId, k: 'invest' });
@@ -1519,8 +1542,7 @@ export class Game {
     // Tip the Server — cheap, repeatable, and the only luck you can simply buy
     if (svc === 'tip') {
       const cost = servicePrice('tip', this.level, p.sbTips || 0);
-      if (this.cores < cost) { this.emit('nofunds', { p: playerId }); return false; }
-      this.cores -= cost;
+      if (!this.spendCores(p, cost)) return false;
       p.sbTips = (p.sbTips || 0) + 1;
       this.tipCount++;                     // the bar tab resets, the run total does not
       if (this.tipCount >= 12) this.award('generous');
@@ -1535,17 +1557,6 @@ export class Game {
   setStarbaseReady(playerId, v) {
     const p = this.players.get(playerId);
     if (!p || this.phase !== PHASE.STARBASE) return;
-    if (this.coopetition) {
-      if (!v || this.sbOrder[0] !== playerId) return;
-      p.sbReady = true;
-      this.sbOrder.shift();
-      if (this.sbOrder.length === 0) {
-        this.sbCountdown = true;
-        this.phaseTimer = Math.min(this.phaseTimer, 1.0);
-        this.emit('undock', {});
-      }
-      return;
-    }
     p.sbReady = !!v;
 
     const anyReady = [...this.players.values()].some(q => q.sbReady);
@@ -1642,7 +1653,7 @@ export class Game {
       this.banner = this.level >= FINAL_SECTOR ? 'THE THRONE IS EMPTY' : 'SECTOR CLEAR';
       this.score += 250 * this.level;
       const bonus = Math.round(30 * this.level * this.coreMult);
-      this.cores += bonus;
+      this.awardCores(bonus, null, { crew: true });
       this.ctr.cores += bonus;
       // Triage Protocol pays out the moment the sector is quiet
       for (const q of this.players.values()) {
@@ -1657,6 +1668,23 @@ export class Game {
   }
 
   // -- players -------------------------------------------------------------
+  /** Damage every enemy intersected by a dash or instantaneous translation. */
+  ramPath(p, ax, ay, bx, by, hit = new Set()) {
+    if (!(p?.stats?.dashDamage > 0)) return;
+    const prow = Math.max(5, this.hitRadius(p) * 0.65);
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (hit.has(e.id) || (e.state === 'entering' && e.t < 0)) continue;
+      const reach = prow + e.r;
+      if (segmentDist2(ax, ay, bx, by, e.x, e.y) > reach * reach) continue;
+      hit.add(e.id);
+      if (this.hurtEnemy(e, p.stats.dashDamage, p, p)) {
+        this.killEnemy(e, p);
+        this.enemies.splice(i, 1);
+      }
+    }
+  }
+
   stepPlayers(dt, frozen) {
     const alive = this.alivePlayers();
     for (const p of this.players.values()) {
@@ -1720,9 +1748,12 @@ export class Game {
       p.vy += ((ay / len) * spd - p.vy) * Math.min(1, accel);
 
       if (frozen) { p.vx *= 0.85; p.vy *= 0.85; }
+      const wasDashing = p.dashing > 0;
+      const oldX = p.x, oldY = p.y;
       const bounds = this.lightBounds(p);
       p.x = clamp(p.x + p.vx * dt, bounds.x, WORLD_W - bounds.x);
       p.y = clamp(p.y + p.vy * dt, PLAYER_BAND_TOP + bounds.up, WORLD_H - bounds.down);
+      if (wasDashing) this.ramPath(p, oldX, oldY, p.x, p.y, p.ramHits);
 
       // Moxie bleeds back toward its floor whenever the pressure comes off
       if (p.stats.squad) {
@@ -1745,6 +1776,7 @@ export class Game {
           // raises a bubble instead, which covers the escorts it is shielding
           // rather than only saving its own hull.
           p.fieldT = CARRIER_FIELD;
+          p.fieldRamHits = new Set();
           p.invuln = Math.max(p.invuln, CARRIER_FIELD * 60);
           for (const w of p.wing) w.invuln = Math.max(w.invuln, CARRIER_FIELD);
           for (const f of p.fighters) f.invuln = Math.max(f.invuln, CARRIER_FIELD);
@@ -1752,6 +1784,7 @@ export class Game {
         } else if (p.stats.rift) {
           this.riftJump(p);
         } else {
+          p.ramHits = new Set();
           p.dashing = 0.18;
           p.invuln = Math.max(p.invuln, p.stats.dashIframes);
           for (const w of p.wing) w.invuln = Math.max(w.invuln, WING_DASH_GRACE);
@@ -1933,6 +1966,7 @@ export class Game {
     if (frozen) { p.ll.jumpT = 0; return; }
     const ox = p.x, oy = p.y;
     p.x = p.ll.jumpX; p.y = p.ll.jumpY;
+    this.ramPath(p, ox, oy, p.x, p.y);
     p.vx = 0; p.vy = 0; p.dashing = 0; p.dashT = LAST_LIGHT.jumpCooldown;
     p.invuln = Math.max(p.invuln, LAST_LIGHT.jumpIframes);
     const dx = p.x - ox, dy = p.y - oy;
@@ -2526,6 +2560,7 @@ export class Game {
     const from = { x: p.x, y: p.y };
     const to = riftExit(p.x, p.y, p.vx, p.vy, PLAYER_BAND_TOP);
     p.x = to.x; p.y = to.y;
+    this.ramPath(p, from.x, from.y, to.x, to.y);
     // arriving already moving, rather than dead in the water at the far end
     p.invuln = Math.max(p.invuln, RIFT.iframes);
     p.riftT = RIFT.reuse;                       // do not fall straight back in
@@ -2823,9 +2858,9 @@ export class Game {
         k.y += ((sh.y - k.y) / d) * SHRINE.pull * dt;
         if (d > 22) continue;
 
-        const gained = Math.round(k.v * this.coreMult);
-        this.cores += gained;
-        this.ctr.cores += gained;
+        const base = Math.round(k.v * this.coreMult);
+        const gained = this.awardCores(base, owner);
+        this.ctr.cores += this.coopetition ? gained : base;
         sh.took += 1;                    // one core, whatever it was worth
         this.pickups.splice(j, 1);
         this.emit('pickup', { x: sh.x, y: sh.y, k: 'core' });
@@ -3451,9 +3486,9 @@ export class Game {
         }
         if (d < (rad + 14) * (rad + 14)) {
           if (k.type === 'core') {
-            const gained = Math.round(k.v * this.coreMult);
-            this.cores += gained;
-            this.ctr.cores += gained;
+            const base = Math.round(k.v * this.coreMult);
+            const gained = this.awardCores(base, p);
+            this.ctr.cores += this.coopetition ? gained : base;
             // The Reliquary is paid twice for the same scrap: the crew banks it
             // as normal, and she keeps a tally of it as Choir. Nobody else
             // loses anything by her picking it up.
@@ -3507,8 +3542,8 @@ export class Game {
     if (byPlayer) { byPlayer.score += e.score; byPlayer.kills++; }
 
     if (e.bounty && e.bountyReward > 0) {
-      this.cores += e.bountyReward;
-      this.ctr.cores += e.bountyReward;
+      const gained = this.awardCores(e.bountyReward, byPlayer, { crew: !byPlayer });
+      this.ctr.cores += this.coopetition ? gained : e.bountyReward;
       this.emit('bounty', { x: e.x, y: e.y, v: e.bountyReward });
     }
 
@@ -3835,6 +3870,24 @@ export class Game {
     }
 
     // enemy bodies -> players (and dash ramming)
+    // A Vanguard with Ram Prow turns its defensive field into a shock shell.
+    // Each enemy is struck once per field activation rather than every tick it
+    // remains inside the bubble.
+    for (const p of this.alivePlayers()) {
+      if (p.fieldT <= 0 || !(p.stats.dashDamage > 0)) continue;
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        const e = this.enemies[j];
+        if (p.fieldRamHits.has(e.id) || (e.state === 'entering' && e.t < 0)) continue;
+        const reach = CARRIER_FIELD_R + e.r;
+        if (dist2(p.x, p.y, e.x, e.y) > reach * reach) continue;
+        p.fieldRamHits.add(e.id);
+        if (this.hurtEnemy(e, p.stats.dashDamage, p, p)) {
+          this.killEnemy(e, p);
+          this.enemies.splice(j, 1);
+        }
+      }
+    }
+
     for (let j = this.enemies.length - 1; j >= 0; j--) {
       const e = this.enemies[j];
       // Now that pilots can fly to the top edge, they share the air with the
@@ -3845,9 +3898,6 @@ export class Game {
       for (const p of this.alivePlayers()) {
         if (p.ghost > 0) continue;
         if (!this.playerHit(p, e.x, e.y, e.r + 1)) continue;
-        if (p.dashing > 0 && p.stats.dashDamage > 0) {
-          if (this.hurtEnemy(e, p.stats.dashDamage, p, p)) { this.killEnemy(e, p); this.enemies.splice(j, 1); break; }
-        }
         if (p.invuln <= 0) {
           this.hurtPlayer(p, e.isBoss ? 2 : 1);
           if (!e.isBoss && e.state !== 'orbit' && !e.praetorian) {
@@ -3894,12 +3944,12 @@ export class Game {
       won,
       level: this.level,
       score: this.score,
-      cores: this.cores,
+      cores: this.totalCores(),
       medals: this.medals,
       contracts: this.contractsDone,
       players: [...this.players.values()].map(p => ({
         id: p.id, name: p.name, colorIdx: p.colorIdx, ship: shipById(p.shipId).name,
-        score: p.score, kills: p.kills, upgrades: p.upgradeList,
+        score: p.score, kills: p.kills, cores: p.cores, upgrades: p.upgradeList,
       })),
     };
     this.emit('runend', { won: won ? 1 : 0 });
@@ -3939,6 +3989,7 @@ export class Game {
       lv: this.level,
       li: this.lives,
       sc: this.score,
+      // The server replaces this with the recipient's wallet before sending.
       co: this.cores,
       md: this.medals,
       bn: this.banner,

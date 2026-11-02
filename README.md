@@ -43,7 +43,7 @@ in `server/ws.js`.
 | --- | --- |
 | `WASD` / arrows | fly |
 | `Space` (hold) | fire |
-| `Shift` | dash — brief invulnerability, and a weapon if you draft Ram Prow |
+| `Shift` | dash / blink / Tactical Jump / carrier field — a weapon if you draft Ram Prow |
 | `Q` | your ship's ability (spends a charge) |
 | `1` – `4` | pick an upgrade during a draft |
 | `M` | mute / unmute |
@@ -192,8 +192,9 @@ is grounded at the same moment, the run ends.
 ### The Starbase
 
 After every boss the crew docks. Each pilot gets their **own randomly stocked shelf** of
-upgrades to buy, and everyone draws from the **same pool of cores**, so there's a real
-conversation to have about who gets what. You can also repair hull, buy the crew an extra life
+upgrades and their **own core wallet**. In Standard, any core collected is copied to every
+pilot's wallet; spending remains personal, so four pilots can shop at once without racing over
+one balance. You can also repair hull, buy the crew an extra life
 (the price climbs each time), hire a **wingman**, buy an **ability charge**, or pay to restock
 your shelf. Undock when everyone's ready.
 
@@ -201,7 +202,7 @@ Repairs, wingmen and ability charges are **flat-priced** — stocking up never m
 worse. Only crew lives and rerolls escalate, since those are the two a crew would otherwise buy
 without limit.
 
-**Starcoin** is the bar's other vice. A position costs whatever a contraband upgrade costs at
+**Starcoin** is the bar's other vice. Each pilot may hold one personal position. It costs whatever a contraband upgrade costs at
 that depth — a real decision against the shelf — and settles the instant the crew docks at the
 *next* Starbase, paying **that** Starbase's price multiplied by a roll between **×0.5 and ×2.0**.
 Because the price climbs with depth, simply surviving to the next shore leave is worth something
@@ -681,19 +682,19 @@ Everything else is identical: same bosses, same health, same damage, same drops.
 
 ### Coopetition
 
-The host can switch **Crew Rules** from Standard to **Coopetition** in the lobby. Between
-sectors, pilots take turns in descending kill order (join order breaks an exact tie):
+The host can switch **Crew Rules** from Standard to **Coopetition** in the lobby. Upgrade
+drafts run in descending kill order (join order breaks an exact tie):
 
 - The whole crew sees one shared draft of **3 upgrades**, or **4 in a full four-pilot lobby**.
   The kill leader chooses first, their card disappears, and the next pilot chooses from what
   remains. A 30-second timeout safely takes the first remaining card for the active pilot.
-- Starbase shopping follows the same order. Everyone can inspect their shelf, services and
-  contract board, but only the active pilot can buy or sign. **END SHOPPING** passes the dock
-  to the next pilot; the crew departs after everybody has had a turn.
+- Starbase shopping is simultaneous. Every pilot spends their own wallet, and the first pilot
+  to sign from the contract board claims the crew's one contract.
 
-The rule only changes these between-sector decisions. Combat, shared cores, shared lives,
-difficulty and permanent progress all work normally, and the host can return the next run to
-Standard rules from the lobby.
+In combat, a core is worth **player count × its normal value** but belongs only to the pilot
+who collects it. Shrine salvage belongs to its Reliquary and bounty salvage to the killer.
+Crew-wide sector and contract payouts still pay every wallet. Shared lives, difficulty and
+permanent progress work normally, and the host can return the next run to Standard rules.
 
 Under the **BRIEFING** tab is a **RESET PROGRESS** button — it wipes this browser's medals,
 unlocks and ships back to a fresh account. It takes two clicks and only works from the title

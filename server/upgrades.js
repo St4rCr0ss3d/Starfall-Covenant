@@ -83,7 +83,8 @@ export const UPGRADES = [
     apply: p => { p.stats.dashDist *= 1.3; }, max: 3 },
   { id: 'dashcd', name: 'Kinetic Capacitor', rarity: 'uncommon', desc: '-20% dash cooldown',
     apply: p => { p.stats.dashCd *= 0.8; }, max: 3 },
-  { id: 'dashdmg', name: 'Ram Prow', rarity: 'rare', desc: 'Dashing destroys weak enemies you pass through',
+  { id: 'dashdmg', name: 'Ram Prow', rarity: 'rare',
+    desc: 'Dashes, blinks and Tactical Jumps damage enemies in their path; carrier fields shock impacts',
     apply: p => { p.stats.dashDamage += 6; }, max: 3 },
 
   // --- co-op / utility -------------------------------------------------

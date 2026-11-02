@@ -224,8 +224,9 @@ ok('all four crew colours are defined in css and js',
     /id: 'standard'/.test(client) && /id: 'coopetition'/.test(client) && /id: 'race'/.test(client));
   ok('Throne Race has a live rival progress HUD',
     html.includes('racePanel') && /s\.rc\.rival/.test(client) && css.includes('.racepanel'));
-  ok('coopetition locks draft and Starbase actions to the active pilot',
-    /draftTurn === state\.id/.test(client) && /sb\.locked/.test(client) && css.includes('.turnlocked'));
+  ok('coopetition orders drafts while Starbase shopping stays simultaneous',
+    /draftTurn === state\.id/.test(client) && /sb\.locked/.test(client) &&
+    /everyone may shop at once/.test(client));
   ok('wingmen are drawn on a tether', /p\.wg/.test(render));
   ok('the active contract shows in the HUD', /s\.ct/.test(render) && /CONTRACT/.test(render));
   ok('the contract board is wired up',

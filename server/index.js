@@ -1004,7 +1004,7 @@ function finishRace(room, winner) {
       g.banner = 'THE RIVAL CREW CLAIMED THE THRONE';
     }
     g.finalStats ||= { won: team === winner, level: g.level, score: g.score,
-      cores: g.cores, medals: g.medals, contracts: g.contractsDone, players: [] };
+      cores: g.totalCores(), medals: g.medals, contracts: g.contractsDone, players: [] };
     g.finalStats.race = {
       won: team === winner, team,
       rivalLevel: room.games[1 - team].level,
@@ -1112,7 +1112,7 @@ const tickTimer = setInterval(() => {
     if (raceActive(room)) room.lastDraftTurns[team] = draftTurn;
     else room.lastDraftTurn = draftTurn;
 
-    // the crew shares lives and scrap, so it shares credit — an achievement
+    // The crew shares lives and the run itself, so it shares credit — an achievement
     // earned by anyone is written to every profile in the room
     for (const ev of g.events) {
       if (ev.t !== 'achieve') continue;
@@ -1149,7 +1149,10 @@ const tickTimer = setInterval(() => {
           own: raceProgress(g), rival: raceProgress(games[1 - team]),
         };
         const recipients = raceActive(room) ? clientsFor(room, team) : [...room.clients];
-        for (const c of recipients) send(c.ws, { t: 's', s: snap });
+        for (const c of recipients) {
+          const wallet = g.players.get(c.id)?.cores ?? 0;
+          send(c.ws, { t: 's', s: { ...snap, co: wallet } });
+        }
       }
     }
   }

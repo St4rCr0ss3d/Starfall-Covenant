@@ -108,7 +108,7 @@ export function chargeBlocked(player) {
 export function stockFor(game, player) {
   const wings = player.wing.length;
   return {
-    cores: game.cores,
+    cores: player.cores,
     level: game.level,
     medals: game.medals,
     hull: player.hp,
@@ -122,9 +122,9 @@ export function stockFor(game, player) {
     maxCharges: MAX_CHARGES,
     ability: abilityFor(player.shipId) || null,
     coopetition: !!game.coopetition,
-    turn: game.coopetition ? (game.sbOrder[0] ?? null) : null,
-    order: game.coopetition ? [...game.sbOrder] : [],
-    locked: !!game.coopetition && game.sbOrder[0] !== player.id,
+    turn: null,
+    order: [],
+    locked: false,
     ready: !!player.sbReady,
     countdown: !!game.sbCountdown,
     bought: player.sbBought || [],
@@ -140,9 +140,9 @@ export function stockFor(game, player) {
         ...SERVICES.invest,
         cost: investCost(game.level),
         // nothing to cash out into after the last shore leave, and the crew
-        // only holds one position at a time
-        disabled: game.invested > 0 || game.level + 1 >= FINAL_SECTOR,
-        note: game.invested > 0 ? 'position already open'
+        // each pilot holds one position at a time
+        disabled: player.invested > 0 || game.level + 1 >= FINAL_SECTOR,
+        note: player.invested > 0 ? 'position already open'
           : game.level + 1 >= FINAL_SECTOR ? 'no Starbase left to cash out at'
             : undefined,
       },
@@ -178,7 +178,7 @@ export function stockFor(game, player) {
       cost: player.sbFreeRerolls > 0 ? 0 : servicePrice('reroll', game.level, player.sbRerolls || 0),
       free: player.sbFreeRerolls > 0,
     },
-    payout: game.sbPayout || null,
+    payout: player.sbPayout || null,
     contract: game.contractState(),
     contractOffers: game.contractOffers || [],
   };
