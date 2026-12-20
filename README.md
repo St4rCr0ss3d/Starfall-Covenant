@@ -773,15 +773,17 @@ A fourth tab on the title screen. Purely cosmetic — they unlock nothing, cost 
 change no odds — and they are kept with your browser profile. Locked ones show their
 requirement but hide their name.
 
-Most of them are **earned by the whole crew at once**: the Covenant shares lives and scrap,
-so it shares credit. If your crewmate lands the killing blow on the Emperor, you both get it.
-Profile milestones are personal: *Nothing Left to Buy* and the awards for unlocking the
-Reliquary and The Last Light cannot be earned on somebody else's profile.
+Most awards go to the **whole crew**. If your crewmate lands the killing blow on the Emperor,
+you both get credit. Other crew milestones include finishing on Hard, winning with a crewmate,
+opening three Starcoin positions, tipping twelve times in a run and winning a Throne Race.
 
-Felling each of the four bosses; finishing on Hard; finishing beside at least one crewmate;
-three Starcoin positions in a run; twelve tips in a run; owning every permanent unlock; winning
-a Throne Race, and discovering the Reliquary and the Last Light. **RESET PROGRESS** clears them along with
-everything else.
+- **Smuggler** goes to the crew when one pilot equips three Contraband upgrades in one run.
+  Multiple copies count. Upgrades on different pilots do not add together.
+- **Rude** goes to the crew for winning a run without anyone tipping the bartender.
+
+*Nothing Left to Buy* and all three secret ship awards are personal. Unlocking Mecha-Man
+earns **2999**. Existing owners receive it when they sign in. **RESET PROGRESS** clears
+awards along with everything else.
 
 ### The loadout
 

@@ -168,6 +168,7 @@ function backfillSecretShipAwards(prof) {
   const pairs = [
     ['reliquary', 'reliquary_unlocked'],
     ['lastlight', 'lastlight_unlocked'],
+    ['mecha', 'mecha_unlocked'],
   ];
   for (const [ship, award] of pairs) {
     if (prof.ships.includes(ship) && !prof.achievements.includes(award)) {
@@ -729,14 +730,16 @@ wss.on('connection', (ws, req) => {
         if (client.profileFresh && legacy) profiles[client.profileId] = normaliseProfile(legacy, client.name);
         client.profileFresh = false;
         const prof = getProfile(client);
-        backfillSecretShipAwards(prof);
         prof.name = client.name;
-        if (/iron/i.test(client.name) && /man/i.test(client.name) && !prof.ships.includes('mecha')) {
-          prof.ships.push('mecha');
-          send(ws, { t: 'secret', ship: 'mecha' });
-        }
+        const unlockMecha = /iron/i.test(client.name) && /man/i.test(client.name) && !prof.ships.includes('mecha');
+        if (unlockMecha) prof.ships.push('mecha');
+        backfillSecretShipAwards(prof);
         client.ship = prof.ships.includes(m.ship) ? m.ship : 'scout';
         send(ws, { t: 'profile', profile: prof });
+        if (unlockMecha) {
+          send(ws, { t: 'secret', ship: 'mecha' });
+          send(ws, { t: 'achieved', id: 'mecha_unlocked' });
+        }
         saveProfiles();
         break;
       }

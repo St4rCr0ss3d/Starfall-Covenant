@@ -291,7 +291,10 @@ function handle(m) {
 
     case 'achieved': {
       const a = (state.achievements || []).find(x => x.id === m.id);
-      if (a) toast(`AWARD EARNED — ${a.name}`);   // the chime rode in on the event stream
+      if (a) {
+        const hint = m.id === 'mecha_unlocked' ? ' · Double-click THE LADS' : '';
+        toast(`AWARD EARNED — ${a.name}${hint}`);
+      }
       break;
     }
 

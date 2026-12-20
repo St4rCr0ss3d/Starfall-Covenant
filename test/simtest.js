@@ -544,6 +544,8 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
   await sleep(200);
   ok('both callsign parts unlock the secret without buying The Lads',
     pilot.profile?.ships.includes('mecha') && !pilot.profile.ships.includes('gaggle'));
+  ok('2999 is recorded and announced with the Mecha-Man unlock',
+    pilot.profile?.achievements.includes('mecha_unlocked') && pilot.awards?.includes('mecha_unlocked'));
   pilot.send({ t: 'hello', name: 'Echo', ship: 'mecha' });
   pilot.send({ t: 'create' });
   pilot.send({ t: 'start' });
@@ -557,7 +559,20 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
     me?.suits?.model === 'Mk-38' && me.suits.flying === 1 && me.wg[0][5] > 0 && me.ch === 0);
   ok('Mecha-Man receives one starting Missile Pods refit',
     pilot.refits?.length === 1 && pilot.refits[0].id === 'missilepods');
+  ok('renaming a pilot keeps 2999 without another announcement',
+    pilot.profile?.achievements.includes('mecha_unlocked') &&
+    pilot.awards?.filter(id => id === 'mecha_unlocked').length === 1);
   pilot.ws.close();
+}
+
+{
+  const profile = Buffer.from(JSON.stringify({ v: 1, p: { ships: ['mecha'] } })).toString('base64url');
+  const owner = new Bot('Returning', `sc_pid=${crypto.randomUUID()}; sc_profile=${profile}`);
+  await owner.ready;
+  await sleep(250);
+  ok('existing Mecha-Man owners receive 2999 without replaying the announcement',
+    owner.profile?.achievements.includes('mecha_unlocked') && !owner.awards?.includes('mecha_unlocked'));
+  owner.ws.close();
 }
 
 // Two starting drafts run back-to-back without an intervening phase change.
@@ -719,6 +734,9 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
   ok('only the winning crew earns the Throne Race award',
     [racers[0], racers[2]].every(b => b.profile?.achievements?.includes('throne_race')) &&
     [racers[1], racers[3]].every(b => !b.profile?.achievements?.includes('throne_race')));
+  ok('a tip-free race win grants Rude only to the winning crew',
+    [racers[0], racers[2]].every(b => b.profile?.achievements?.includes('rude')) &&
+    [racers[1], racers[3]].every(b => !b.profile?.achievements?.includes('rude')));
   racers.forEach(b => { try { b.ws.close(); } catch {} });
   await sleep(200);
 }

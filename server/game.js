@@ -1404,6 +1404,9 @@ export class Game {
     p.upgradeCounts[u.id] = (p.upgradeCounts[u.id] || 0) + 1;
     p.upgradeList.push({ id: u.id, name: u.name, rarity: u.rarity });
     refit(p, this.rng, () => u.apply(p, this));
+    if (u.rarity === 'contraband' && p.upgradeList.filter(item => item.rarity === 'contraband').length === 3) {
+      this.award('smuggler');
+    }
     p.stats.maxHp = Math.max(1, Math.round(p.stats.maxHp));
     p.hp = p.mecha ? Number(p.alive) : clamp(p.hp, 1, p.stats.maxHp);
     if (p.ll) {
@@ -4315,6 +4318,7 @@ export class Game {
 
   finish(won) {
     if (won) {
+      if (this.tipCount === 0) this.award('rude');
       if (this.diff.eliteGuard) this.award('hardwon');
       if (this.players.size >= 2) this.award('together');
     }

@@ -6408,15 +6408,18 @@ function rollOffersHas(player, risky) {
   ok('their ids are unique', new Set(ACHIEVEMENT_IDS).size === ACHIEVEMENT_IDS.length);
   ok('profile-specific awards are personal',
     JSON.stringify(ACHIEVEMENTS.filter(a => a.personal).map(a => a.id).sort()) ===
-      JSON.stringify(['collector', 'lastlight_unlocked', 'reliquary_unlocked']));
+      JSON.stringify(['collector', 'lastlight_unlocked', 'mecha_unlocked', 'reliquary_unlocked']));
   ok('a stored shelf is cleaned of junk and duplicates',
     JSON.stringify(sanitiseAchievements(['warden', 'warden', 'nonsense', null])) ===
       JSON.stringify(['warden']));
   ok('there is an award for every boss',
     ['warden', 'preator', 'vizier', 'emperor'].every(id => ACHIEVEMENT_IDS.includes(id)));
-  ok('the race and both secret hulls have awards',
-    ['throne_race', 'reliquary_unlocked', 'lastlight_unlocked']
+  ok('the race and all three secret hulls have awards',
+    ['throne_race', 'reliquary_unlocked', 'lastlight_unlocked', 'mecha_unlocked']
       .every(id => ACHIEVEMENT_IDS.includes(id)));
+  ok('2999, Smuggler and Rude appear on the shelf with their intended names',
+    [['mecha_unlocked', '2999'], ['smuggler', 'Smuggler'], ['rude', 'Rude']]
+      .every(([id, name]) => ACHIEVEMENTS.find(a => a.id === id)?.name === name));
   ok('The Last Light unlock award is Piercing Oblivion',
     ACHIEVEMENTS.find(a => a.id === 'lastlight_unlocked')?.name === 'Piercing Oblivion');
   ok('the Reliquary unlock award is Memento Mori',
@@ -6485,6 +6488,43 @@ function rollOffersHas(player, risky) {
     for (let i = 0; i < 6; i++) g.buy(1, 'svc:tip');
     return !mid && g.awards.has('generous') && g.tipCount === 12;
   })());
+
+  {
+    const g = run({ crew: 2 });
+    const [pilot, mate] = g.players.values();
+    g.applyUpgrade(pilot, getUpgrade('phantom'));
+    g.applyUpgrade(pilot, getUpgrade('dmg1'));
+    g.applyUpgrade(pilot, getUpgrade('reaper'));
+    g.applyUpgrade(mate, getUpgrade('phantom'));
+    ok('Smuggler cannot pool upgrades across pilots or count ordinary gear', !g.awards.has('smuggler'));
+    g.beginStarbase();
+    pilot.sbStock = [{ id: 'phantom', cost: 0 }];
+    ok('Smuggler counts a repeat Contraband purchase as the third equipped copy',
+      g.buy(pilot.id, 'up:phantom') && g.awards.has('smuggler'));
+    g.applyUpgrade(pilot, getUpgrade('reaper'));
+    ok('Smuggler only announces once per run',
+      g.events.filter(e => e.t === 'achieve' && e.id === 'smuggler').length === 1);
+    g.startRun();
+    g.applyUpgrade(pilot, getUpgrade('phantom'));
+    ok('Smuggler progress resets at launch', !g.awards.has('smuggler'));
+  }
+  {
+    const g = run({ crew: 2 });
+    g.finish(false);
+    ok('Rude requires a victory', !g.awards.has('rude'));
+    g.startRun();
+    g.beginStarbase();
+    g.cores = 1000;
+    const tipped = g.buy(2, 'svc:tip');
+    g.beginStarbase();
+    g.finish(true);
+    ok('Rude is blocked by one crewmate tipping at any earlier dock', tipped && !g.awards.has('rude'));
+    g.startRun();
+    g.beginStarbase();
+    const declined = !g.buy(1, 'svc:tip');
+    g.finish(true);
+    ok('Rude counts only successful tips in the winning run', declined && g.awards.has('rude'));
+  }
 
   ok('awards ride out on the event stream for the server to record', (() => {
     const g = run(); g.events.length = 0;

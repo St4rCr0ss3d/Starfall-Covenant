@@ -47,6 +47,19 @@ export const ACHIEVEMENTS = [
     desc: 'Unlock The Last Light',
     personal: true,
   },
+  {
+    id: 'mecha_unlocked', name: '2999',
+    desc: 'Unlock Mecha-Man',
+    personal: true,
+  },
+  {
+    id: 'smuggler', name: 'Smuggler',
+    desc: 'Have one pilot equip three Contraband upgrades in a single run',
+  },
+  {
+    id: 'rude', name: 'Rude',
+    desc: 'Win a run without anyone on the crew tipping the bartender',
+  },
 ];
 
 export const ACHIEVEMENT_IDS = ACHIEVEMENTS.map(a => a.id);
