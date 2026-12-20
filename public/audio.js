@@ -315,7 +315,11 @@ const SOUNDS = {
   shrineoff: (s, v) => {
     s.tone({ f0: 220, f1: 60, type: 'triangle', dur: 0.40, gain: 0.07 * v });
   },
-  // A body the shrine bought, getting up and going.
+  totempulse: (s, v) => {
+    s.tone({ f0: 440, f1: 660, type: 'sine', dur: 0.22, gain: 0.06 * v });
+    s.tone({ f0: 660, f1: 880, type: 'sine', dur: 0.30, gain: 0.04 * v, delay: 0.08 });
+  },
+  // A body launched by the shrine.
   amalgam: (s, v) => {
     s.tone({ f0: 220, f1: 480, type: 'square', dur: 0.12, gain: 0.055 * v });
     s.noise({ dur: 0.09, gain: 0.05 * v, f0: 700, f1: 2200, type: 'bandpass', q: 1.0 });
@@ -852,6 +856,8 @@ export class AudioDirector {
         case 'sunrise': this.play('ability', own ? 1 : 0.55); break;
         case 'sunset': this.play('phase', own ? 0.7 : 0.35); break;
         case 'shrineoff': if (own) this.play('shrineoff', 0.6); break;
+        case 'totempulse': this.play('totempulse', 0.65); break;
+        case 'totemdown': this.play('golemdown', 0.65); break;
         case 'amalgam': this.play('amalgam', own ? 0.7 : 0.35); break;
         case 'spent': if (own) this.play('spent', 0.25); break;
         case 'thread': this.play('thread', 0.35); break;

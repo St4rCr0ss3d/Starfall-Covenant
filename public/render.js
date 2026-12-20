@@ -8,8 +8,8 @@ const TAU = Math.PI * 2;
 export const COLORS = ['#3df5ff', '#ff4dd8', '#8cff4d', '#ffb020'];
 //                     grunt      weaver     tank       shooter    elite      boss       minion
 const ENEMY_COLOR = ['#ff5a5a', '#ff9f43', '#c86bff', '#ffe14d', '#ff2fa0', '#ff3860', '#ff8b5a',
-  //                 warder     cantor     bastion    praetorian splitter mine layer
-  '#4dffd0', '#b4ff4d', '#ff7043', '#ffd166', '#7d8cff', '#ffb347'];
+  //                 warder     cantor     bastion    praetorian splitter mine layer mauler
+  '#4dffd0', '#b4ff4d', '#ff7043', '#ffd166', '#7d8cff', '#ffb347', '#ff6041'];
 
 const BOSS_COLOR = {
   warden: '#ff2fa0', preator: '#ff8a3d', vizier: '#a86bff', emperor: '#ffd23d',
@@ -27,7 +27,7 @@ export const SCENE_NAMES = {
 const ABILITY_LABEL = {
   freeze: 'STASIS WASH', aegis: 'ARC BARRIER',
   lance: 'LANCE VOLLEY', weave: 'WEAVE OF LIFE',
-  sunrise: 'SECOND SUNRISE',
+  sunrise: 'SECOND SUNRISE', salvo: 'SOLAR SALVO',
 };
 
 // --- ship silhouettes ------------------------------------------------------
@@ -77,6 +77,14 @@ export const HULLS = {
     ],
     flame: [-9, 31, 9],
     scale: 1.18,                            // the largest silhouette in the fleet
+  },
+  mecha: {
+    // Flight armor silhouette, shared by the portrait mask and the sprite.
+    body: [[-4,-21],[4,-21],[6,-18],[6,-13],[11,-14],[14,-9],[13,-5],
+      [17,1],[17,7],[12,8],[9,1],[9,-4],[6,2],[9,11],[8,19],[2,19],
+      [0,7],[-2,19],[-8,19],[-9,11],[-6,2],[-9,-4],[-9,1],[-12,8],
+      [-17,7],[-17,1],[-13,-5],[-14,-9],[-11,-14],[-6,-13],[-6,-18]],
+    flame: [-5,19,5],
   },
   escort: {                                 // the hired wingman — a stubby delta
     body: [[0, -13], [9, 6], [4, 8], [0, 12], [-4, 8], [-9, 6]],
@@ -382,7 +390,10 @@ export class Renderer {
     for (const e of evs) {
       const c = e.c != null && e.c < 4 ? COLORS[e.c] : '#ff9f43';
       switch (e.t) {
-        case 'hit': this.burst(e.x, e.y, c, 4, 150, 0.25, 2); break;
+        case 'hit':
+          this.burst(e.x, e.y, c, 4, 150, 0.25, 2);
+          if (e.blast) this.ring(e.x, e.y, '#ffb454', e.blast, 0.18);
+          break;
         case 'boom':
           this.burst(e.x, e.y, e.big ? c : '#ff9f43', e.big ? 46 : 16, e.big ? 340 : 220, e.big ? 1.1 : 0.55, e.big ? 4 : 3);
           this.burst(e.x, e.y, '#ffffff', 8, 260, 0.3, 2);
@@ -425,6 +436,8 @@ export class Renderer {
           break;
         case 'shrine': this.ring(e.x, e.y, '#a86bff', SHRINE_R, 0.7); this.shake = Math.max(this.shake, 8); break;
         case 'shrineoff': this.ring(e.x, e.y, '#a86bff', 60, 0.4); break;
+        case 'totempulse': this.ring(e.x, e.y, '#a86bff', HUD_MECHANICS.totemRadius, 0.5); break;
+        case 'totemdown': this.burst(e.x, e.y, '#a86bff', 12, 150, 0.4, 2); break;
         case 'nochoir': this.burst(e.x, e.y, '#7a6bff', 4, 60, 0.25, 1.4); break;
         case 'requiemcharge':
           this.ring(e.x, e.y, '#f15cff', 96, 0.65);
@@ -780,7 +793,35 @@ export class Renderer {
     }
   }
 
-  /** The bodies the shrine paid for, on their way to something. */
+  drawTotems(list) {
+    const ctx = this.ctx;
+    for (const [x, y, hp, life, pulse] of list) {
+      const reach = HUD_MECHANICS.totemRadius;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.globalAlpha = Math.min(1, life / 2);
+      ctx.fillStyle = 'rgba(168,107,255,.06)';
+      ctx.strokeStyle = 'rgba(168,107,255,.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(0, 0, reach, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#1e103a';
+      ctx.strokeStyle = '#a86bff';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 19, -TAU / 4, TAU * (.75 - pulse / HUD_MECHANICS.totemPulse));
+      ctx.stroke();
+      ctx.fillStyle = '#e4cfff';
+      ctx.fillRect(-8, -2, 16, 4); ctx.fillRect(-2, -8, 4, 16);
+      for (let i = 0; i < HUD_MECHANICS.totemHp; i++) {
+        ctx.fillStyle = i < hp ? '#a86bff' : '#48365c';
+        ctx.fillRect(1 - HUD_MECHANICS.totemHp * 4 + i * 8, 23, 6, 3);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Amalgams home in on the nearest enemy. */
   drawAmalgams(list) {
     const ctx = this.ctx;
     for (const [, x, y, , ang = 0] of list) {
@@ -884,6 +925,7 @@ export class Renderer {
     if (!s) { this.drawParticles(dt); this.frame(ctx); return; }
 
     this.drawShrines(s.sr || []);
+    this.drawTotems(s.tt || []);
     this.drawHulls(s.hl || []);
     this.drawRifts(s.rf || []);
     this.drawWeb(s.wb || []);
@@ -1404,6 +1446,22 @@ export class Renderer {
     ctx.shadowBlur = 0;
   }
 
+  drawMissile([x, y, , c, vx, vy]) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(vy, vx));
+    ctx.fillStyle = '#ffb454';
+    tracePoly(ctx, [[-5, -2], [-19 - 3 * Math.sin(this.t * 44), 0], [-5, 2]]);
+    ctx.fill();
+    ctx.fillStyle = COLORS[c] || '#3df5ff';
+    tracePoly(ctx, [[-8, -6], [2, -3], [9, 0], [2, 3], [-8, 6], [-5, 0]]);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-5, -1.5, 10, 3);
+    ctx.restore();
+  }
+
   drawBullets(s) {
     const ctx = this.ctx;
     // Every shadowBlur'd fill is its own blur pass, and a busy sector has
@@ -1413,6 +1471,7 @@ export class Renderer {
     if (s.pb.length) {
       const byCol = new Map();
       for (const b of s.pb) {
+        if (b[6]) { this.drawMissile(b); continue; }
         const c = b[3] | 0;
         (byCol.get(c) || byCol.set(c, []).get(c)).push(b);
       }
@@ -1430,7 +1489,8 @@ export class Renderer {
       ctx.shadowBlur = 0;
       ctx.fillStyle = '#fff';
       ctx.beginPath();
-      for (const [x, y, r] of s.pb) {
+      for (const [x, y, r, , , , missile] of s.pb) {
+        if (missile) continue;
         ctx.moveTo(x + r * 0.26, y);
         ctx.ellipse(x, y, r * 0.26, r * 0.9, 0, 0, TAU);
       }
@@ -1522,7 +1582,7 @@ export class Renderer {
       const col = e.f ? '#ffffff' : ENEMY_COLOR[e.k] || '#ff5a5a';
       ctx.save();
       ctx.translate(e.x, e.y);
-      ctx.rotate(e.st ? Math.PI : 0);
+      ctx.rotate(e.st && e.k !== 13 ? Math.PI : 0);
       ctx.shadowBlur = 14; ctx.shadowColor = col;
       ctx.strokeStyle = col; ctx.lineWidth = 2.4;
       ctx.fillStyle = 'rgba(0,0,0,.55)';
@@ -1598,6 +1658,18 @@ export class Renderer {
           ctx.lineTo(r * .75, r * .65); ctx.lineTo(0, r);
           ctx.lineTo(-r * .75, r * .65); ctx.lineTo(-r, -r * .2); ctx.closePath();
           break;
+        case 13: // Mauler — armored shoulders and two forward tusks
+          ctx.moveTo(0, -r * .8);
+          for (const side of [1, -1]) {
+            ctx.lineTo(side * r * .72, -r * .68);
+            ctx.lineTo(side * r, r * .12);
+            ctx.lineTo(side * r * .56, r);
+            ctx.lineTo(side * r * .42, r * .4);
+            ctx.lineTo(0, r * .62);
+            ctx.closePath();
+            ctx.moveTo(0, -r * .8);
+          }
+          break;
         default: // minion
           ctx.moveTo(0, r); ctx.lineTo(r * .8, -r * .7); ctx.lineTo(-r * .8, -r * .7); ctx.closePath();
       }
@@ -1617,6 +1689,15 @@ export class Renderer {
         ctx.beginPath(); ctx.moveTo(-r * .68, 0); ctx.lineTo(r * .68, 0); ctx.stroke();
       }
 
+      if (e.k === 13) {
+        ctx.beginPath();
+        for (const side of [-1, 1]) {
+          ctx.moveTo(side * r * .34, -r * .57);
+          ctx.lineTo(side * r * .58, -r * .13);
+          ctx.lineTo(side * r * .49, r * .18);
+        }
+        ctx.stroke();
+      }
       // core eye
       ctx.shadowBlur = 8;
       ctx.fillStyle = col;
@@ -1845,10 +1926,57 @@ export class Renderer {
     ctx.clip();
   }
 
+  drawFlightArmor(dashBoost) {
+    const ctx = this.ctx;
+    const plate = (color, points) => {
+      ctx.fillStyle = color;
+      tracePoly(ctx, points);
+      ctx.fill();
+    };
+    const orange = '#ff481f', dark = '#170f22', highlight = '#ff975f';
+    const jet = 8 + 2 * Math.sin(this.t * 36) + dashBoost;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = orange;
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = orange;
+    ctx.shadowBlur = 9;
+    plate(dark, HULLS.mecha.body);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.scale(side, 1);
+      // Boot jets and smaller steering jets on the gauntlets.
+      plate(orange, [[2,18],[8,18],[5,19 + jet]]);
+      plate('#fff4cb', [[3,18],[7,18],[5,19 + jet * .65]]);
+      plate('#69f6ff', [[12,7],[16,7],[15,8 + jet * .5]]);
+      // Shoulder cap, gauntlet, thigh and split greave.
+      plate(orange, [[6,-12],[11,-14],[14,-9],[12,-6],[8,-7]]);
+      plate(highlight, [[6,-12],[11,-14],[13,-10],[10,-11]]);
+      plate(orange, [[10,-2],[14,-4],[17,1],[16,6],[12,6],[10,2]]);
+      plate(highlight, [[11,-2],[14,-3],[16,0],[12,1]]);
+      plate('#c93119', [[1,4],[6,3],[8,9],[3,10]]);
+      plate(orange, [[3,11],[8,10],[8,17],[3,17]]);
+      plate(highlight, [[3,11],[8,10],[7,13],[4,13]]);
+      ctx.restore();
+    }
+    // Plated breastplate with a bright chevron, beneath a wraparound visor.
+    plate('#b42a1b', [[-6,-2],[6,-2],[5,4],[0,6],[-5,4]]);
+    plate(orange, [[-9,-9],[0,-7],[9,-9],[7,-3],[0,2],[-7,-3]]);
+    plate('#fff2cf', [[-7,-7],[0,-4],[7,-7],[5,-4],[0,-1],[-5,-4]]);
+    plate(orange, [[-6,-17],[-4,-21],[4,-21],[6,-17],[5,-12],[0,-9],[-5,-12]]);
+    plate(highlight, [[-5,-18],[-3,-21],[4,-21],[1,-19]]);
+    plate(dark, [[-6,-17],[6,-17],[5,-13],[0,-11],[-5,-13]]);
+    plate('#85fcff', [[-5,-16],[5,-16],[4,-14],[0,-13],[-4,-14]]);
+    ctx.restore();
+  }
+
   /** Draw one hull at the current transform origin. */
   drawHull(shipId, col, dashBoost = 0) {
     const ctx = this.ctx;
     if (shipId === 'reliquary') col = '#a86bff';
+    if (shipId === 'mecha') { this.drawFlightArmor(dashBoost); return; }
     if (shipId === 'lastlight') { this.drawLastLight(null, '#efff32', dashBoost); return; }
     const h = HULLS[shipId] || HULLS.scout;
     if (h.scale) { ctx.save(); ctx.scale(h.scale, h.scale); }
@@ -2075,9 +2203,39 @@ export class Renderer {
     ctx.shadowBlur = 0;
   }
 
+  drawSuitWing(p, local) {
+    const ctx = this.ctx;
+    for (const [, x, y, phased, model, laser] of p.wg || []) {
+      if (!model) continue;
+      ctx.save();
+      ctx.translate(x, y);
+      if (laser) {
+        const pulse = 0.5 + 0.5 * Math.cos(laser * 8 * Math.PI);
+        ctx.fillStyle = 'rgba(255,65,14,.26)';
+        ctx.fillRect(-9, -y, 18, y);
+        ctx.fillStyle = '#ff561e';
+        ctx.fillRect(-4 - pulse, -y, 8 + 2 * pulse, y);
+        ctx.fillStyle = '#fff4c8';
+        ctx.fillRect(-1.5, -y, 3, y);
+      }
+      if (local) {
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffaa79';
+        ctx.fillText(model, 0, 20);
+      }
+      if (phased) ctx.globalAlpha = 0.58;
+      const scale = SQUAD_SHIP_W / (2 * hullHalfWidth('mecha'));
+      ctx.scale(scale, scale);
+      this.drawHull('mecha', '#ff481f');
+      ctx.restore();
+    }
+  }
+
   drawPlayers(list, localId) {
     const ctx = this.ctx;
     for (const p of list) {
+      if (p.suits) this.drawSuitWing(p, p.i === localId);
       if (!p.a) {
         if (!p.o) {
           ctx.font = '600 13px Orbitron, sans-serif';
@@ -2088,6 +2246,7 @@ export class Renderer {
         continue;
       }
       const col = p.s === 'reliquary' ? '#a86bff'
+        : p.s === 'mecha' ? '#ff481f'
         : p.s === 'lastlight' ? '#efff32' : (COLORS[p.c] || '#3df5ff');
       const blink = p.iv && Math.floor(this.t * 22) % 2 === 0;
 
@@ -2130,6 +2289,13 @@ export class Renderer {
       }
 
       if (p.sq) this.drawSquadron(p, col);
+      else if (p.suits) {
+        ctx.save();
+        const scale = SQUAD_SHIP_W / (2 * hullHalfWidth('mecha'));
+        ctx.scale(scale, scale);
+        this.drawHull('mecha', col, p.d ? 22 : 0);
+        ctx.restore();
+      }
       else if (p.s === 'lastlight') {
         this.drawLastLightShield(p);
         this.drawLastLight(p, col, p.d ? 22 : 0);
@@ -2183,6 +2349,40 @@ export class Renderer {
         ctx.beginPath(); ctx.moveTo(dx, dy - 9); ctx.lineTo(dx, dy - 4); ctx.stroke();
       }
 
+      // Server phase keeps the cutting edge aligned with contact damage.
+      for (let i = 0; i < (p.saw || 0); i++) {
+        const a = p.sa + i * TAU / p.saw;
+        const radius = HUD_MECHANICS.sawRadius;
+        ctx.save();
+        ctx.rotate(a);
+        ctx.strokeStyle = col; ctx.lineWidth = 2;
+        ctx.globalAlpha *= 0.45;
+        ctx.beginPath(); ctx.arc(0, 0, HUD_MECHANICS.sawOrbit, -0.55, 0); ctx.stroke();
+        ctx.globalAlpha /= 0.45;
+        ctx.translate(HUD_MECHANICS.sawOrbit, 0);
+        ctx.rotate(this.t * 13);
+        ctx.fillStyle = '#152335'; ctx.strokeStyle = '#ffe6a1'; ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let j = 0; j < 9; j++) {
+          const tooth = j * TAU / 9;
+          ctx.lineTo(Math.cos(tooth) * radius, Math.sin(tooth) * radius);
+          ctx.lineTo(Math.cos(tooth + .12) * radius * .65, Math.sin(tooth + .12) * radius * .65);
+        }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(0, 0, 3, 0, TAU); ctx.fill();
+        ctx.restore();
+      }
+      if (p.projected) {
+        const reach = p.s === 'lastlight' ? 76 : p.sq ? squadReach(p.h) + 9 : 33;
+        ctx.save();
+        ctx.strokeStyle = '#6effdc'; ctx.lineWidth = 2;
+        ctx.fillStyle = 'rgba(69,255,208,.08)';
+        ctx.setLineDash([10, 4]); ctx.lineDashOffset = -this.t * 22;
+        ctx.beginPath(); ctx.arc(0, 0, reach, 0, TAU); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+
       // shield ring
       if (p.sh > 0) {
         ctx.strokeStyle = `rgba(159,232,255,${0.35 + 0.25 * Math.sin(this.t * 4)})`;
@@ -2197,12 +2397,13 @@ export class Renderer {
       ctx.globalAlpha = 1;
 
       // hired escorts, drawn as smaller siblings on a tether
-      for (const [, wx, wy, wiv] of p.wg || []) {
+      for (const [, wx, wy, wiv, model] of p.wg || []) {
+        if (model) continue;
         ctx.save();
         ctx.translate(wx, wy);
         // phased escorts flicker like the pilot does
         ctx.globalAlpha = wiv && Math.floor(this.t * 22) % 2 === 0 ? 0.3 : 0.9;
-        ctx.strokeStyle = col; ctx.lineWidth = 1;
+        ctx.strokeStyle = p.projected ? '#6effdc' : col; ctx.lineWidth = p.projected ? 2 : 1;
         ctx.setLineDash([3, 4]);
         ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(p.x - wx, p.y - wy); ctx.stroke();
         ctx.setLineDash([]);
@@ -2261,6 +2462,14 @@ export class Renderer {
         ctx.fillRect(p.x - 45, p.y + 61, 90 * Math.min(1, (p.px || 0) / 100), 3);
       }
       if (p.i === localId) {
+        if (p.fr || p.hy) {
+          const buffs = [];
+          if (p.fr) buffs.push(`FRENZY ×${p.fr}`);
+          if (p.hy) buffs.push(`HYMN ×${p.hy}`);
+          ctx.fillStyle = '#ffdc83';
+          ctx.font = '600 10px Orbitron, sans-serif';
+          ctx.fillText(buffs.join('  ·  '), p.x, p.y + labelY + 23);
+        }
         ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
         const markY = p.s === 'lastlight' ? p.y - 52 : p.y - 30;
         ctx.beginPath(); ctx.moveTo(p.x - 3, markY); ctx.lineTo(p.x, markY + 4); ctx.lineTo(p.x + 3, markY); ctx.stroke();
@@ -2374,10 +2583,14 @@ export class Renderer {
         : ready ? 'DASH READY [SHIFT]' : `DASH ${me.dc.toFixed(1)}s`, 20, WORLD_H - 18);
 
       if (me.ab) {
-        const has = me.ch > 0;
+        if (me.suits) {
+          ctx.fillStyle = '#ff8651';
+          ctx.fillText(`${me.suits.model} · ${me.suits.flying} OUT · ${me.suits.reserve} READY [E]`, 20, WORLD_H - 74);
+        }
+        const has = me.ch > 0 && (!me.suits || me.suits.flying > 0);
         ctx.fillStyle = has ? '#ffd23d' : '#44586e';
         ctx.fillText(`${ABILITY_LABEL[me.ab] || 'ABILITY'} [Q]`, 20, WORLD_H - 38);
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < (me.chMax ?? 3); i++) {
           const cx = 24 + i * 16, cy = WORLD_H - 54;
           ctx.beginPath();
           ctx.moveTo(cx, cy - 6); ctx.lineTo(cx + 5, cy); ctx.lineTo(cx, cy + 6); ctx.lineTo(cx - 5, cy);

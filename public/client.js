@@ -27,13 +27,13 @@ const MOXIE_MAX = HUD_MECHANICS.moxieMax;
 // mirrors CHOIR in server/ships.js (likewise)
 const CHOIR_GOLEM = HUD_MECHANICS.choirGolem;
 const CHOIR_REVIVE = HUD_MECHANICS.choirRevive;
-const CHOIR_AMALGAM = HUD_MECHANICS.choirAmalgam;
+const CHOIR_TOTEM = HUD_MECHANICS.choirTotem;
 const CHOIR_GOLEMS = HUD_MECHANICS.choirGolems;
 
 // What the Choir can pay for right now, cheapest first — so the row reads as a
 // ladder and you can see at a glance how far up it you are.
 const CHOIR_SPEND = [
-  ['AMALGAM', CHOIR_AMALGAM],
+  ['TOTEM', CHOIR_TOTEM],
   ['RAISE', CHOIR_GOLEM],
   ['RESCUE', CHOIR_REVIVE],
 ];
@@ -184,14 +184,15 @@ function handle(m) {
       break;
 
     case 'secret':
-      // earned at the Throne, and announced the moment it is
-      toast(m.ship === 'lastlight'
+      toast(m.ship === 'mecha' ? 'SUITS ONLINE — double-click THE LADS'
+        : m.ship === 'lastlight'
         ? 'THE SUN REMEMBERS YOU — double-click the SCOUT'
         : 'SOMETHING FOLLOWED YOU BACK — double-click the BULWARK');
       break;
 
     case 'profile':
       state.profile = m.profile;
+      if (load('ship', 'scout') === 'mecha' && m.profile.ships.includes('mecha')) state.flippedSecrets.add('mecha');
       persistProfileCookie(m.profile);
       $('#coreCount').textContent = m.profile.medals ?? 0;
       renderHangar();
@@ -253,6 +254,7 @@ function handle(m) {
     }
 
     case 'draft':
+      $('#draftTitle').textContent = m.label || 'SELECT AN UPGRADE';
       state.offers = m.offers || [];
       state.coopetition = !!m.coopetition;
       state.draftTurn = m.turn ?? null;
@@ -324,6 +326,7 @@ function onPhase(ph) {
 // ---------------------------------------------------------------------------
 const keys = new Set();
 const abilityKeys = new Set();
+let suitHeld = false;
 const MAP = {
   ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r',
   ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd',
@@ -340,6 +343,14 @@ addEventListener('keydown', e => {
   if (typing()) return;
   if (e.code === 'KeyM') setOpt('bar', !opts.bar);
   if (e.code === 'KeyF') setOpt('fps', !opts.fps);
+  if (e.code === 'KeyE' && (suitHeld || state.latest?.ps.find(p => p.i === state.id)?.s === 'mecha')) {
+    if (!suitHeld && !e.repeat && state.room) {
+      suitHeld = true;
+      send({ t: 'suit', held: 1 });
+    }
+    e.preventDefault();
+    return;
+  }
   // Q is both a tap and a hold. Sending both edges lets the server distinguish
   // the Reliquary's 2.5-second channel without trusting a client-side timer.
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
@@ -355,6 +366,12 @@ addEventListener('keydown', e => {
   }
 });
 addEventListener('keyup', e => {
+  if (e.code === 'KeyE' && suitHeld) {
+    suitHeld = false;
+    if (state.room) send({ t: 'suit', held: 0 });
+    e.preventDefault();
+    return;
+  }
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
     abilityKeys.delete(e.code);
     if (abilityKeys.size === 0) {
@@ -365,6 +382,8 @@ addEventListener('keyup', e => {
   } else if (MAP[e.code]) { keys.delete(MAP[e.code]); e.preventDefault(); }
 });
 addEventListener('blur', () => {
+  if (suitHeld && state.room) send({ t: 'suit', held: 0, cancel: true });
+  suitHeld = false;
   if (abilityKeys.size && state.room) send({ t: 'ability', held: 0 });
   abilityKeys.clear(); keys.clear();
 });
@@ -441,6 +460,7 @@ function interpolated() {
       fg: lerpCraft(q.fg, p.fg),
       sf: lerpCraft(q.sf, p.sf),
       ta: p.ta?.map((ang, i) => lerpAngle(q.ta?.[i] ?? ang, ang, k)),
+      sa: p.saw ? lerpAngle(q.sa ?? p.sa, p.sa, k) : undefined,
     };
   });
   s.am = lerpCraft(a.s.am, b.s.am);
@@ -464,7 +484,11 @@ function interpolated() {
 
   // bullets: rewind the newest snapshot to render-time with their velocity
   const dts = (target - b.t) / 1000;
-  s.pb = b.s.pb.map(([x, y, r, c, vx, vy]) => [x + vx * dts, y + vy * dts, r, c]);
+  s.pb = b.s.pb.map(([x, y, r, c, vx, vy, missile]) => {
+    const shot = [x + vx * dts, y + vy * dts, r, c];
+    if (missile) shot.push(vx, vy, missile);
+    return shot;
+  });
   // keep everything after the velocity pair — kind, and an artillery mark
   s.eb = b.s.eb.map(([x, y, r, vx, vy, ...rest]) => [x + vx * dts, y + vy * dts, r, 0, 0, ...rest]);
   s.ev = [];
@@ -677,8 +701,8 @@ function renderHangar() {
       <canvas class="shipart" width="120" height="120" data-hull="${s.id}"></canvas>
       <b>${s.name}</b><p>${s.blurb}</p>
       <p class="ability">${s.ability ? `◈ ${s.ability.name} — ${s.ability.desc}` : ''}</p>
-      <p style="margin-top:6px;color:#4d6480;font-size:11px">HULL ${s.base.maxHp} · DMG ${s.base.damage} · ROF ${s.base.fireRate}</p>
-      ${owned ? '' : `<span class="cost">★ ${s.cost}</span>`}
+      <p style="margin-top:6px;color:#4d6480;font-size:11px">${s.id === 'mecha' ? 'SUITS' : 'HULL'} ${s.base.maxHp} · DMG ${s.base.damage} · ROF ${s.base.fireRate}</p>
+      ${owned ? '' : `<span class="cost">${secret && prof.ships.includes(secret.id) ? 'BUY ' : ''}★ ${s.cost}</span>`}
     </div>`;
   }).join('');
   paintShipArt();
@@ -702,12 +726,14 @@ function renderHangar() {
   }).join('');
 
   $$('#shipGrid .card').forEach(el => {
-    el.onclick = () => {
+    const secret = secretForCover(el.dataset.cover);
+    el.onclick = e => {
       const id = el.dataset.ship;
-      if (state.profile.ships.includes(id)) { store('ship', id); send({ t: 'ship', id }); renderHangar(); renderLobbyShips(); }
+      if (state.profile.ships.includes(id)) selectHull(id);
+      // Don't spend medals on a locked cover when flipping the card.
+      else if (secret && prof.ships.includes(secret.id) && !e.target.closest('.cost')) return;
       else send({ t: 'buyship', id });
     };
-    const secret = secretForCover(el.dataset.cover);
     if (secret) el.ondblclick = () => flipSecret(secret, prof.ships.includes(secret.id));
   });
   $$('#metaGrid .card').forEach(el => el.onclick = () => {
@@ -766,6 +792,13 @@ function renderAwards() {
     </div>`).join('');
 }
 
+// Preserve the clicked element until the browser dispatches dblclick.
+function selectHull(id) {
+  store('ship', id);
+  send({ t: 'ship', id });
+  $$('#shipGrid .card, #lobbyShips .card').forEach(el => el.classList.toggle('sel', el.dataset.ship === id));
+}
+
 function secretForCover(cover) {
   return state.ships.find(s => s.secret && s.secretCover === cover) || null;
 }
@@ -781,7 +814,8 @@ function flipSecret(secret, owned) {
   if (flipped) state.flippedSecrets.delete(secret.id);
   else state.flippedSecrets.add(secret.id);
   const pick = flipped ? secret.secretCover : secret.id;
-  if (pick) { store('ship', pick); send({ t: 'ship', id: pick }); }
+  if (pick && state.profile.ships.includes(pick)) selectHull(pick);
+  else selectHull('scout');
   audio.play('blink', 0.8);
   renderHangar();
   renderLobbyShips();
@@ -794,7 +828,7 @@ function renderLobbyShips() {
   // the same card turns over here as in the hangar — picking a hull and
   // finding one should work the same way in both places
   $('#lobbyShips').innerHTML = state.ships
-    .filter(s => !s.secret && prof.ships.includes(s.id))
+    .filter(s => !s.secret && (prof.ships.includes(s.id) || prof.ships.includes(secretForCover(s.id)?.id)))
     .map(base => {
       const secret = secretForCover(base.id);
       const owned = !!secret && prof.ships.includes(secret.id);
@@ -810,9 +844,7 @@ function renderLobbyShips() {
   renderLobbyLoadout();
   $$('#lobbyShips .card').forEach(el => {
     el.onclick = () => {
-      store('ship', el.dataset.ship);
-      send({ t: 'ship', id: el.dataset.ship });
-      renderLobbyShips();
+      if (prof.ships.includes(el.dataset.ship)) selectHull(el.dataset.ship);
     };
     const secret = secretForCover(el.dataset.cover);
     if (secret) el.ondblclick = () => flipSecret(secret, prof.ships.includes(secret.id));
@@ -900,8 +932,8 @@ function renderDraft() {
 function renderCrewPicks() {
   const ps = state.latest?.ps || [];
   $('#crewPicks').innerHTML = ps.map(p =>
-    `<span style="border-color:${COLORS[p.c]}55;color:${p.pk ? COLORS[p.c] : '#7d90a8'}">
-      ${p.n} ${p.pk ? '✓ locked' : state.coopetition && p.i === state.draftTurn ? '★ choosing' : '…waiting'}</span>`).join('');
+    `<span style="border-color:${COLORS[p.c]}55;color:${state.crewPicked[p.i] ? COLORS[p.c] : '#7d90a8'}">
+      ${p.n} ${state.crewPicked[p.i] ? '✓ locked' : state.coopetition && p.i === state.draftTurn ? '★ choosing' : '…waiting'}</span>`).join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -969,6 +1001,7 @@ const SCORCH_DEEP = '#ff2a1f';
 /** Hull colour by condition: healthy, damaged, critical, gone. */
 function hullState(me) {
   if (!me) return { col: '#44586e', label: '' };
+  if (me.suits && (me.a || me.suits.flying)) return { col: '#ff481f', label: me.a ? '' : 'RECOVERING' };
   if (!me.a) return { col: '#4a5a6a', label: me.o ? 'GROUNDED' : 'SIGNAL LOST' };
   if (me.h <= 1) return { col: '#ff3b2f', label: 'CRITICAL' };
   // two hull left is low for anyone; on a big hull, half is the trigger
@@ -1462,7 +1495,13 @@ function updateHud(s) {
   setText('#hudScore', s.sc.toLocaleString());
   setText('#hudKills', me?.ki ?? 0);
   // the roster carries the display name — the id is not what to show a pilot
-  setText('#hullName', shipName(me?.s));
+  setText('#hullName', me?.suits ? `MECHA-MAN · ${me.suits.model}` : shipName(me?.s));
+  const suits = me?.suits;
+  setText('#hullSuits', suits
+    ? `${suits.kit || ''}${suits.armor ? ' · +1 ARMOR' : ''}\n` +
+      `${suits.total}/${suits.cap} SUITS · ${suits.flying} OUT · ${suits.reserve} READY\n` +
+      `E deploy${suits.next ? ' ' + suits.next : ''} · Hold E recall`
+    : '');
 
   // hull pips + shield
   if (me && hudLast.hull !== `${me.h}/${me.m}`) {
@@ -1661,17 +1700,20 @@ function updateHud(s) {
   // ability + dash
   const ab = state.abilities?.[me?.ab] || null;
   const dead = !!me?.na;                    // Gutted Reactor — the core is gone
-  setText('#abName', ab ? ab.name.toUpperCase() : 'ABILITY');
+  const totem = me?.ab === 'requiem' && me.shrine && !dead;
+  setText('#abName', totem ? 'HEALING TOTEM' : ab ? ab.name.toUpperCase() : 'ABILITY');
   setText('#abDesc', dead
     ? 'CORE STRIPPED — the reactor was gutted for rate of fire. No charge will ever fire again.'
-    : (ab ? ab.desc : ''));
+    : totem ? `Tap Q for 20% Choir. Heals 1 hull every 4s nearby. ${HUD_MECHANICS.totemHp} HP, lasts 45s. Hold with full Choir to make a charge.`
+      : (ab ? ab.desc : ''));
   // A held ability has no charges to count, so the tracker shows the thing that
   // actually limits it instead: the condition of the three panels. Leaving the
   // charge diamonds up for a Bulwark implied a resource it does not have and
   // cannot buy.
   const heldKey = me?.ac ? `h${me.ac.join(',')}|${(me.ad || []).join(',')}|${me.ar}` : '';
-  if (me && hudLast.charges !== `${me.ch}/${me.na}${heldKey}`) {
-    hudLast.charges = `${me.ch}/${me.na}${heldKey}`;
+  const chargeKey = me && `${me.ch}/${me.chMax}/${me.na}${heldKey}`;
+  if (me && hudLast.charges !== chargeKey) {
+    hudLast.charges = chargeKey;
     const box = $('#abCharges');
     box.classList.toggle('held', !!me.ac);
     if (me.ac && !dead) {
@@ -1684,7 +1726,7 @@ function updateHud(s) {
             `background:hsl(${8 + 190 * (frac / 100)} 100% 60%)"></b></u>`;
         }).join('');
     } else {
-      box.innerHTML = Array.from({ length: 3 },
+      box.innerHTML = Array.from({ length: me.chMax ?? 3 },
         (_, i) => `<i class="${dead ? 'dead' : i < me.ch ? 'on' : ''}"></i>`).join('');
     }
   }
@@ -1755,7 +1797,7 @@ function renderStarbase() {
     return `<div class="ucard buyable ${o.team ? 'team' : ''} ${o.rarity === 'contraband' ? 'contraband' : ''} ${poor ? 'poor' : ''}" data-buy="up:${o.id}">
       <span class="rar r-${o.rarity}">${o.rarity.toUpperCase()}${o.team ? ' · CREW' : ''}${o.risk ? ' · RISK' : ''}</span>
       <b>${o.name}</b><p>${o.desc}</p>
-      <span class="price">◆ ${o.cost}</span>
+      <span class="price">${o.cost === 0 ? 'FREE' : '◆ ' + o.cost}</span>
     </div>`;
   }).join('') : '<p class="hint">Shelves cleared. Nothing left but the house wine.</p>';
 

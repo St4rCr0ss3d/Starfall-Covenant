@@ -16,15 +16,18 @@ export const UPGRADES = [
   // --- offense ---------------------------------------------------------
   { id: 'dmg1', name: 'Overcharged Coils', rarity: 'common', desc: '+20% bullet damage, -5% fire rate',
     apply: p => { p.stats.damage *= 1.20; p.stats.fireRate *= .95;} },
-  { id: 'rate1', name: 'Twin Feed', rarity: 'common', desc: '+25% fire rate, but smaller rounds',
-    apply: p => { p.stats.fireRate *= 1.25; p.stats.bulletSize *= 0.78; } },
+  { id: 'rate1', name: 'Twin Feed', rarity: 'common', desc: '+25% fire rate, but 12% smaller rounds',
+    apply: p => { p.stats.fireRate *= 1.25; p.stats.bulletSize *= 0.88; } },
   { id: 'bspeed', name: 'Rail Accelerator', rarity: 'common', desc: '+30% bullet speed',
     apply: p => { p.stats.bulletSpeed *= 1.3; } },
-  { id: 'crit2', name: 'Twinned Charge', rarity: 'common', desc: '+20% chance to deal double damage',
-    apply: p => { p.stats.crit2 += 0.2; }, max: 4 },
+  { id: 'crit2', name: 'Twinned Charge', rarity: 'common', desc: '+25% chance to deal double damage',
+    apply: p => { p.stats.crit2 += 0.25; }, max: 4 },
   { id: 'burn', name: 'Incendiary Tips', rarity: 'common',
-    desc: 'Hits set enemies alight for a few seconds — but -15% fire rate',
-    apply: p => { p.stats.burn += 0.35; p.stats.fireRate *= 0.85; }, max: 4 },
+    desc: 'Hits set enemies alight for a few seconds — but -10% fire rate',
+    apply: p => { p.stats.burn += 0.35; p.stats.fireRate *= 0.90; }, max: 4 },
+  { id: 'fragmentation', name: 'Fragmentation Rounds', rarity: 'common',
+    desc: 'On hit, fire one fragment for 15% of base bullet damage. Each extra copy adds two fragments. Fragments carry no other effects',
+    apply: p => { p.stats.fragments += p.stats.fragments ? 2 : 1; } },
   { id: 'spread', name: 'Split Barrel', rarity: 'uncommon',
     desc: '+1 projectile — but every shot deals 35% less and is 30% smaller',
     apply: p => {
@@ -35,8 +38,8 @@ export const UPGRADES = [
     apply: p => { p.stats.pierce += 1; }, max: 3 },
   { id: 'homing', name: 'Seeker Chips', rarity: 'uncommon', desc: 'Bullets drift slightly toward enemies',
     apply: p => { p.stats.homing += 0.012; }, max: 4 },
-  { id: 'crit', name: 'Fracture Optics', rarity: 'uncommon', desc: '+20% chance to deal triple damage',
-    apply: p => { p.stats.crit += 0.2; }, max: 4 },
+  { id: 'crit', name: 'Fracture Optics', rarity: 'uncommon', desc: '+25% chance to deal triple damage',
+    apply: p => { p.stats.crit += 0.25; }, max: 4 },
   { id: 'rear', name: 'Tail Gun', rarity: 'uncommon', desc: 'Fire a weaker shot backwards too',
     apply: p => { p.stats.rearGun = true; }, max: 1 },
   { id: 'bigshot', name: 'Heavy Slugs', rarity: 'uncommon',
@@ -44,9 +47,21 @@ export const UPGRADES = [
     apply: p => {
       p.stats.bulletSize *= 1.5; p.stats.damage *= 1.1; p.stats.bulletSpeed *= 0.85;
     }, max: 2 },
+  { id: 'missilepods', name: 'Missile Pods', rarity: 'uncommon', requires: { crit2: 1 },
+    desc: 'Each hit has a 10% chance per stack to launch a homing missile. Deals 200% of current damage on impact and 50% to nearby enemies. Max 40% chance',
+    apply: p => { p.stats.missilePods = Math.min(4, p.stats.missilePods + 1); }, max: 4 },
+  { id: 'warhead', name: 'Explosive Warhead', rarity: 'uncommon', requires: { bigshot: 1 }, risk: true,
+    desc: 'Hits deal 10% of bullet damage to nearby enemies. Extra copies raise this to 20% and 30%. Bullet speed drops 20% on the first copy',
+    apply: p => {
+      if (!p.stats.warheads) p.stats.bulletSpeed *= 0.8;
+      p.stats.warheads++;
+    }, max: 3 },
   { id: 'stun', name: 'Concussion Rounds', rarity: 'uncommon',
-    desc: '12% chance on hit to stun an enemy, and +10% bullet size',
-    apply: p => { p.stats.stun += 0.12; p.stats.bulletSize *= 1.1; }, max: 3 },
+    desc: '15% chance to stun on hit. Concussed enemies take 20% more damage. +10% bullet size',
+    apply: p => { p.stats.stun += 0.15; p.stats.bulletSize *= 1.1; }, max: 3 },
+  { id: 'frenzy', name: 'Frenzy Module', rarity: 'rare',
+    desc: 'Each kill grants +15% fire rate for 3s, up to 3 stacks. A second module doubles the bonus to +30% per stack',
+    apply: p => { p.stats.frenzy += 0.15; }, max: 2 },
   { id: 'heavyvolley', name: 'Siege Volley', rarity: 'rare',
     desc: '+1 shot and +25% bullet size — but -50% bullet speed and -35% fire rate',
     apply: p => {
@@ -77,6 +92,9 @@ export const UPGRADES = [
     apply: (p, g) => { g.lives += 1; } },
 
   // --- mobility --------------------------------------------------------
+  { id: 'hymn', name: 'Battle Hymn', rarity: 'uncommon',
+    desc: 'Each hit you land grants +3% move speed for 1s. Unlimited stacks',
+    apply: p => { p.stats.hymn = true; }, max: 1 },
   { id: 'speed1', name: 'Vector Thrusters', rarity: 'common', desc: '+18% move speed',
     apply: p => { p.stats.speed *= 1.18; } },
   { id: 'dashdist', name: 'Burn Tanks', rarity: 'common', desc: '+30% dash distance',
@@ -95,6 +113,12 @@ export const UPGRADES = [
     apply: p => { p.stats.luck += 0.15; }, max: 5 },
   { id: 'wingdmg', name: 'Escort Doctrine', rarity: 'common', desc: 'Your wingmen deal +30% damage',
     apply: p => { p.stats.wingDmg *= 1.3; }, max: 3 },
+  { id: 'buzzsaw', name: 'Buzzsaw Drone', rarity: 'uncommon',
+    desc: 'A fast melee drone orbits just beyond your Escort Drones, cutting enemies on contact',
+    apply: p => { p.stats.buzzsaws++; } },
+  { id: 'moon', name: 'To The Moon!', rarity: 'uncommon', team: true, crewUnique: true,
+    desc: 'Raise the crew’s maximum Starcoin payout by 200% (2× to 6×). Once per crew',
+    apply: (p, g) => { g.starcoinMax *= 3; }, max: 1 },
   { id: 'aura', name: 'Bond Field', rarity: 'uncommon', desc: '+12% damage while near an ally', team: true,
     apply: p => { p.stats.bond += 0.12; }, max: 4 },
   { id: 'giftplate', name: 'Requisition Slip', rarity: 'uncommon',
@@ -110,12 +134,27 @@ export const UPGRADES = [
   { id: 'freeroll', name: 'Standing Order', rarity: 'uncommon', desc: 'Your first Starbase reroll each visit is free',
     apply: p => { p.stats.freeReroll = true; }, max: 1 },
   { id: 'arc', name: 'Arc Conduit', rarity: 'uncommon', risk: true,
-    desc: '10% of hits arc to a second enemy — but -10% damage',
-    apply: p => { p.stats.chain += 0.1; p.stats.damage *= 0.9; }, max: 4 },
+    desc: '25% of hits arc to a second enemy — but -10% damage',
+    apply: p => { p.stats.chain += 0.25; p.stats.damage *= 0.9; }, max: 4 },
   { id: 'drone', name: 'Escort Drone', rarity: 'rare', desc: 'An orbiting drone fires with you',
     apply: p => { p.stats.drones += 1; }, max: 3 },
-  { id: 'revive', name: 'Tether Beacon', rarity: 'rare', desc: 'Downed allies respawn 40% faster', team: true,
-    apply: (p, g) => { g.respawnScale *= 0.6; } },
+  { id: 'revive', name: 'Tether Beacon', rarity: 'rare', team: true,
+    desc: 'Every pilot gains 3 extra seconds of damage immunity after revival',
+    apply: (p, g) => { g.reviveGrace += 3 * 60; } },
+  { id: 'evasive', name: 'Evasive Maneuvers', rarity: 'rare',
+    desc: 'Your wingmen have a 50% chance to avoid damage on hit. Reliquary golems have a 30% chance',
+    apply: p => { p.stats.evasive = true; }, max: 1 },
+  { id: 'capacitor', name: 'Specialized Capacitor', rarity: 'rare',
+    desc: '+1 maximum ability charge. Bulwark gains +1 health per Arc Barrier panel (+3 total)',
+    apply: p => {
+      if (p.stats.barrier) {
+        p.stats.arcBonus++;
+        for (const panel of p.arc || []) panel.hp++;
+      } else p.stats.maxCharges++;
+    } },
+  { id: 'house', name: 'On the House', rarity: 'rare',
+    desc: 'One random upgrade is free on each Starbase’s initial shelf per copy, up to three',
+    apply: p => { p.stats.freeStock++; }, max: 3 },
   { id: 'freerepair', name: 'Dock Rights', rarity: 'rare', desc: 'Hull repairs at the Starbase cost nothing',
     apply: p => { p.stats.freeRepair = true; }, max: 1 },
   { id: 'idlewing', name: 'Muster Beacon', rarity: 'rare', requires: { greed: 1 },
@@ -134,6 +173,10 @@ export const UPGRADES = [
     apply: p => { p.stats.maxHp += 2; p.hp += 2; p.stats.dashCd *= 1.6; }, max: 3 },
 
   // --- contraband: run-defining, and earned rather than rolled ----------
+  { id: 'projector', name: 'Mothership Shield Projector', rarity: 'contraband',
+    requires: { wingdmg: 1 }, strictRequires: true,
+    desc: 'You are immune to damage while at least one wingman escorts you',
+    apply: p => { p.stats.projector = true; }, max: 1 },
   { id: 'locksight', name: 'Locksight Array', rarity: 'contraband', risk: true,
     requires: { homing: 2 },
     desc: 'Bullets hunt relentlessly — but your hull is fixed at 1. The Last Light instead loses all core plating and permanently disables one subsystem',
@@ -146,7 +189,9 @@ export const UPGRADES = [
     requires: { stun: 1 },
     desc: 'Hits leave enemies crawling — but -30% bullet size',
     apply: p => { p.stats.slow += 1; p.stats.bulletSize *= 0.7; }, max: 1 },
-  // two ungated pieces, so contraband is reachable without a build path
+  { id: 'megaphone', name: 'Taunting Megaphone', rarity: 'contraband', risk: true,
+    desc: 'All enemy bullets in front of your ship curve toward you',
+    apply: p => { p.stats.megaphone = true; }, max: 1 },
   { id: 'overdrive', name: 'Redline Injectors', rarity: 'contraband', risk: true,
     desc: 'Double speed and -20% dodge cooldown — but you deal 20% less damage',
     apply: p => {
@@ -211,7 +256,8 @@ export function rarityWeights(luck = 0) {
 export function meetsRequirements(u, player) {
   if (!u.requires) return true;
   const taken = player.upgradeCounts || {};
-  return Object.entries(u.requires).every(([id, n]) => (taken[id] || 0) >= n);
+  return Object.entries(u.requires).every(([id, n]) =>
+    (taken[id] || 0) + (player.mecha?.kit.filter(k => k === id).length || 0) >= n);
 }
 
 /**
@@ -219,8 +265,9 @@ export function meetsRequirements(u, player) {
  * prerequisites. Pass `{ rarity: 'rare' }` to stock a contract payout.
  */
 export function rollOffers(player, n = 3, rng = Math.random,
-  { rarity, contraband = 0, players = [player] } = {}) {
-  const capOk = (u, p) => !u.max || ((p.upgradeCounts || {})[u.id] || 0) < u.max;
+  { rarity, contraband = 0, players = [player], exclude } = {}) {
+  const capOk = (u, p) => !exclude?.has(u.id) &&
+    (!u.max || ((p.upgradeCounts || {})[u.id] || 0) < u.max);
   const available = UPGRADES.filter(u =>
     players.every(p => capOk(u, p) && meetsRequirements(u, p)));
 
@@ -236,11 +283,11 @@ export function rollOffers(player, n = 3, rng = Math.random,
     if (top.length >= n) pool = top;
   }
 
-  // Contraband is *smuggled*, so a requisition can hand you a piece you have
-  // not built toward — every contraband upgrade is gated behind a build path,
-  // and without this waiver a requisition could never show one at all.
+  // Smuggled contraband can skip ordinary build paths. The projector
+  // always requires Escort Doctrine, including on a shared requisition.
   const blackMarket = contraband > 0
-    ? UPGRADES.filter(u => u.rarity === 'contraband' && players.every(p => capOk(u, p)))
+    ? UPGRADES.filter(u => u.rarity === 'contraband' &&
+      players.every(p => capOk(u, p) && (!u.strictRequires || meetsRequirements(u, p))))
     : [];
 
   const weights = rarityWeights(player.stats?.luck || 0);

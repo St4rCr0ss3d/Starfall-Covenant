@@ -2746,13 +2746,22 @@
       ]
     },
     "88d74520-fefa-44fd-be1f-6a81fdcbd368": {
-      "name": "Colin",
-      "medals": 40,
+      "name": "Irony Man",
+      "medals": 41,
       "unlocked": [
-        "m_life"
+        "m_life",
+        "m_wing",
+        "m_hp",
+        "m_start",
+        "m_dmg",
+        "m_stock",
+        "m_risk",
+        "m_charge",
+        "m_speed"
       ],
       "equipped": [
-        "m_life"
+        "m_hp",
+        "m_dmg"
       ],
       "ships": [
         "scout",
@@ -2762,14 +2771,18 @@
         "gaggle",
         "vanguard",
         "reliquary",
-        "lastlight"
+        "lastlight",
+        "mecha"
       ],
-      "best": 14,
-      "runs": 4,
+      "best": 20,
+      "runs": 20,
       "achievements": [
         "warden",
         "reliquary_unlocked",
-        "lastlight_unlocked"
+        "lastlight_unlocked",
+        "collector",
+        "generous",
+        "preator"
       ]
     },
     "2e5d5782-afa8-49f8-b918-9dd5bafd5611": {
@@ -2800,6 +2813,69 @@
       "runs": 0,
       "achievements": [
         "warden"
+      ]
+    },
+    "c867e4ed-28a4-4a5c-b0db-5cada2f3f763": {
+      "name": "Sarah",
+      "medals": 2,
+      "unlocked": [],
+      "equipped": [],
+      "ships": [
+        "scout",
+        "bulwark"
+      ],
+      "best": 10,
+      "runs": 2,
+      "achievements": [
+        "warden"
+      ]
+    },
+    "e5beb80d-e1f4-4b75-815c-f25863e6b61e": {
+      "name": "Superior Ironman",
+      "medals": 2,
+      "unlocked": [
+        "m_life",
+        "m_start",
+        "m_hp"
+      ],
+      "equipped": [
+        "m_life",
+        "m_hp"
+      ],
+      "ships": [
+        "scout",
+        "bulwark",
+        "gaggle"
+      ],
+      "best": 18,
+      "runs": 8,
+      "achievements": [
+        "warden",
+        "generous",
+        "preator"
+      ]
+    },
+    "9ac92140-f124-4666-a16f-7cf9769dc4c0": {
+      "name": "sarah",
+      "medals": 3,
+      "unlocked": [
+        "m_hp",
+        "m_speed"
+      ],
+      "equipped": [
+        "m_hp",
+        "m_speed"
+      ],
+      "ships": [
+        "scout",
+        "bulwark"
+      ],
+      "best": 18,
+      "runs": 5,
+      "achievements": [
+        "warden",
+        "generous",
+        "preator"
       ]
     }
   }

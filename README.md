@@ -45,6 +45,7 @@ in `server/ws.js`.
 | `Space` (hold) | fire |
 | `Shift` | dash / blink / Tactical Jump / carrier field — a weapon if you draft Ram Prow |
 | `Q` | your ship's ability (spends a charge) |
+| `E` | Mecha-Man deploys one suit on tap and recalls one every 0.4 seconds on hold |
 | `1` – `4` | pick an upgrade during a draft |
 | `M` | mute / unmute |
 
@@ -115,10 +116,9 @@ The first few sectors are deliberately plain — grunts and weavers only. Tanks 
 sector 5, support ships from 6, artillery and elites from 10–11, so the wave composition tells
 you roughly how deep you are.
 
-Past the Warden the rank and file **thin out**: grunts and weavers get promoted into heavier
-ships at an increasing rate, and the promotion table itself climbs with depth. Around 86% of a
-sector-8 wave is cannon fodder; by sector 13 that's 61%, by 18 it's 45%, and in the run-up to
-the Viziers only about a quarter of what you face is small.
+Formations top out at **four rows of ten**. Reinforcements and summons share that 40-enemy
+limit. On normal difficulty, eligible grunts, weavers and splitters have a 28% chance of
+promotion from sector 11, 50% from sector 16 and 72% from sector 21.
 
 Beyond the grunts, weavers, shooters, tanks and elites:
 
@@ -130,13 +130,15 @@ Beyond the grunts, weavers, shooters, tanks and elites:
   Kill the Tank and the prisoner joins your wing for free — or a crewmate's, if your own wing is
   already full. About one Tank in eleven is carrying one, so it's worth checking before you
   pick a target.
-- **Splitters** arrive in sectors 3–4: light formation hulls that break into two weak Minions
-  when destroyed. The children count as kills but carry no additional salvage.
+- **Splitters** arrive in sectors 3–4: light formation hulls that break into up to two weak Minions
+  when destroyed, space permitting. The children count as kills but carry no additional salvage.
 - **Bastions** appear from sector 11 and lob **artillery shells** at the ground you are standing
   on *right now*. The shell paints a marked circle where it will land, tightens the reticle as
   it falls, and then detonates in a blast radius for two hull — catching wingmen and anyone
   else standing in it. It never tracks you, so the counter is simply to walk out of the circle.
   The Preator and the Emperor use the same shells.
+- **Maulers** appear from sector 16. These armored divers have twice a Tank’s base hull.
+  They carry no guns and attack by ramming. Sidestep their dives to keep firing at the back row.
 - **Mine Layers** join the back row from sector 18. They can maintain at most two mines at once.
   A mine guides toward a pilot, loses acceleration as it closes, and brakes harder with age
   until it locks in place nearby. It lingers as an obstacle before bursting into a ten-round
@@ -200,11 +202,14 @@ your shelf. Undock when everyone's ready.
 
 Repairs, wingmen and ability charges are **flat-priced** — stocking up never makes the next one
 worse. Only crew lives and rerolls escalate, since those are the two a crew would otherwise buy
-without limit.
+without limit. At the first Starbase (sector 5), a wingman costs **86 cores** and the first
+paid reroll costs **81 cores**. On the House marks up to three random upgrades **FREE** on
+your opening shelf. Claim them before rerolling, even if the reroll itself is free.
 
 **Starcoin** is the bar's other vice. Each pilot may hold one personal position. It costs whatever a contraband upgrade costs at
 that depth — a real decision against the shelf — and settles the instant the crew docks at the
 *next* Starbase, paying **that** Starbase's price multiplied by a roll between **×0.5 and ×2.0**.
+**To The Moon!** raises that ceiling to **×6.0** for everyone, including open positions.
 Because the price climbs with depth, simply surviving to the next shore leave is worth something
 before the dice are thrown; the roll can still halve you. One position at a time, and the button
 is closed off at the final Starbase, since there is nowhere left to cash out. A banner announces
@@ -264,20 +269,65 @@ Emperor sector and adds 10% Emperor hull.
 ### The ships
 
 Every hull has its own silhouette, its own feel, and **one signature ability**. You launch with
-one charge loaded and buy more at the Starbase, up to three at a time. Hired wingmen fly a
+one charge loaded and buy more at the Starbase, up to three plus any extra slots from
+**Specialized Capacitor**. Hired wingmen fly a
 distinct escort hull of their own.
 
 | Ship | Character | Ability |
 | --- | --- | --- |
-| **Scout** | A needle. Fastest and frailest, and it phases out for a **full second** whenever it is clipped — Ghost Protocol as standard, which is what makes three hull points survivable. Pays for it with a little raw damage. Does not dash — it **rift jumps**, and every jump leaves a door the whole crew can follow it through. | **Stasis Wash** — freezes every hostile on screen for 5 seconds (bosses stall for 2.5) |
+| **Scout** | A needle. Fastest and frailest, and it phases out for a **full second** whenever it is clipped — Ghost Protocol as standard, which is what makes three hull points survivable. Pays for it with a little raw damage. Does not dash — it **rift jumps**, and every jump leaves a door the whole crew can follow it through. | **Stasis Wash** — freezes every hostile on screen for 6 seconds (bosses stall for 3) |
 | **Bulwark** | The crew's wall. A slab with heavy shoulders and heavy slugs, and a barrier it holds up for as long as the panels last. | **Arc Barrier** — *held*, not spent. Three panels with their own hull, covering anyone behind them |
 | **Lancer** | A rail gun that wants range and punishes waste. Shots hit harder the further they fly, it cannot manoeuvre while it shoots, and every round that lands stacks the next one. | **Lance Volley** — *every* pilot fires a column-clearing beam |
-| **Weaver** | One seeking round, a paper hull, and a thread between everything it touches. Its own gun is the weakest in the fleet; the **web** is what makes it worth flying. | **Snare Field** — 7 seconds of drag on every enemy round that crosses it. Friendly fire passes clean |
+| **Weaver** | One seeking round, a paper hull, and a thread between everything it touches. Its own gun is the weakest in the fleet; the **web** is what makes it worth flying. | **Snare Field** — Slows enemy fire for 10 seconds. Rounds shrink and disappear after 2 seconds inside the field. |
 | **The Lads** | Not a ship. Six lads flying a V who insist this counts, and somehow the paperwork went through — every hull point is one of them. Fastest hull in the fleet, shortest dodge cooldown, weakest guns. | **Close Ranks** — the whole crew snaps back to full strength, untouchable for 1.5s |
 | **Vanguard** | A carrier — the largest ordinary hull in the fleet, and the slowest. Never fires a shot itself. | **Full Sortie** — scrambles the whole bay at once, and puts a fresh escort on every crewmate's wing |
 
 Two of those are crew-wide, which makes the choice of who flies what a squad decision rather
 than a personal one.
+
+#### Mecha-Man — *secret*
+
+Use a callsign containing both **iron** and **man** in either order. Capitalization
+doesn't matter. Double-click **The Lads** in the hangar or lobby to reveal the
+blood-orange card. You can leave The Lads locked and keep the unlock after renaming.
+
+You start in **Mk-38** with three other suits in reserve and one stack of **Missile Pods**
+that stays with you across suit changes. The pilot has **1 HP**. The base gun
+deals **1.224 damage** per shot at **5.85 shots per second**.
+Max hull sets the size of the suit roster. Each point of repair brings one
+destroyed suit back to reserve. New suits draw from the unused models first.
+
+Tap **E** to deploy the next suit. Hold **E** to recall the most recently deployed
+suit every 0.4 seconds. Each deployment sends a suit to a random patrol point in
+the bottom half of the arena. It flies a figure eight, circle, horizontal line
+or diagonal line around that fixed point, firing at 41% of your current rate. Suits receive
+wingman upgrades and leave both hired escort slots free. A hit destroys an
+unprotected escort, including an unoccupied Mk-44.
+
+When your suit breaks, the closest deployed suit flies to your wreck. If it
+reaches you, you take control of that model without spending a crew life. If it
+gets shot down, the next closest suit tries. With no deployed suits left, normal
+crew-life and Reliquary rescue rules apply.
+
+**Solar Salvo** spends one **Q** charge. Each suit already deployed fires forward
+for three seconds. Its beam hits every enemy in the column for 250% of current
+damage every quarter second. You keep the charge if no suits are out.
+
+Only your occupied model grants its built-in upgrades. The percentages below
+include their effects and multiply your permanent build. Mk-44 has one extra
+point of armor under its Phase Barrier.
+
+| Model | Built-in upgrades | Speed | Damage | Fire rate | Size | Velocity | Dash cooldown | Dash distance |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mk-38 | Redshift Coils | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
+| Mk-007 | Phantom Protocol | 125% | 75% | 75% | 60% | 100% | 80% | 120% |
+| Mk-1 | Explosive Warhead + Fragmentation Rounds | 75% | 120% | 75% | 100% | 75% | 120% | 100% |
+| Mk-44 | Phase Barrier | 70% | 100% | 80% | 130% | 60% | 120% | 75% |
+| Mk-42 | Locksight Array | 100% | 75% | 75% | 100% | 100% | 100% | 100% |
+| Mk-3 | Frenzy Module ×2 | 90% | 90% | 90% | 90% | 90% | 90% | 90% |
+| DRN-001 | Salvage Magnet | 80% | 80% | 80% | 80% | 80% | 80% | 80% |
+| DRN-002 | Escort Doctrine | 80% | 80% | 80% | 80% | 80% | 80% | 80% |
+| DRN-003 | Burn Tanks + Kinetic Capacitor | 80% | 80% | 80% | 80% | 80% | 100% | 100% |
 
 #### The Reliquary — *secret*
 
@@ -302,9 +352,10 @@ single round, and she can hold three. They phase when she dashes or jumps, exact
 does, and they fire slowly — 0.55 rounds a second at three-quarters of her damage. They take
 **Escort Doctrine**, because a golem is an escort by any reasonable reading of the word.
 
-**The dead.** With a Reliquary anywhere in the crew, a downed pilot leaves a **hull** drifting down
-the field and their respawn clock runs two seconds longer — those seconds are the window. Reach the
-wreck and they come back at 1 hull **and the crew life is refunded**.
+**The dead.** With a Reliquary in the crew, downed pilots leave wrecks and their respawn
+clock runs two seconds longer. Wrecks drift toward a nearby Reliquary like core pickups.
+Once a wreck reaches her and she has **48% Choir**, she automatically spends it to revive
+the pilot with one hull and refund any crew life spent.
 
 It does not matter whether she is alive when it happens: gating the wreck on her being up meant the
 one moment a rescue matters most, with her respawning too, was the one moment there was nothing to
@@ -313,20 +364,18 @@ of one still leaves a wreck, and hauling them back off the bench is the single b
 The wreck remembers whether a life was actually spent on it, so nobody is refunded one they were
 never charged.
 
-The hull panel shows what the meter can pay for right now — **AMALGAM**, **RAISE**, **RESCUE**,
+The hull panel shows what the meter can pay for right now — **TOTEM**, **RAISE**, **RESCUE**,
 cheapest first, so the row reads as a ladder and you can see how far up it you are.
 
-**Requiem.** She plants a shrine that drags every core on the field into the crew's bank from 300px
-away, and throws a kamikaze amalgam for every four cores it swallows — counted in cores, not in what they were worth, since one core off a decent enemy is worth more than the whole threshold on its own — which makes her the only hull in
-the game that profits from *somebody else's* kills. Placing it costs a charge and no
-Choir, so it is always worth doing, and it stands for a full minute — long enough to be a
-*place* rather than a burst.
+**Requiem.** Tap Q to spend one charge and plant a shrine for 60 seconds. It gathers
+cores within 300 pixels for the crew and launches one amalgam every six seconds, even
+when no salvage drops.
 
-With a shrine standing, **tap Q to raise one amalgam at the Reliquary** for 20% of the Choir—less
-than a golem's 30%. The shrine remains standing, and the follow-up costs no Requiem charge. If the
-meter is too thin, the press is refused without spending or disturbing the shrine.
+With a shrine standing, **tap Q to plant a healing totem** at your hull. Each totem costs
+20% Choir and no extra charge. It restores one hull to every living pilot within 105 pixels
+every four seconds. The violet totem has two hull points and expires after 45 seconds.
 
-With a full Choir and fewer than three charges, **hold Q for 2.5 seconds** to turn the entire meter
+With a full Choir and an empty charge slot, **hold Q for 2.5 seconds** to turn the entire meter
 into one Requiem charge. The same salvage sigil surrounds the hull and her speed is reduced by 66%
 for the duration. A short press still performs the normal Requiem action.
 
@@ -431,6 +480,7 @@ up, release and it stows. What limits it is its own condition.
 
 **Three panels, side by side**, covering about 155° across the front, each with its own hull equal
 to the Bulwark's **current** max — so Reinforced Frames thickens the shield as well as the ship.
+Each **Specialized Capacitor** adds another point to each panel, for three extra points in all.
 A round goes into whichever panel faces it, which makes the question *which way am I pointing*
 rather than *is it up*. Heavy fire from one flank chews through that side while the others stay
 fresh.
@@ -493,12 +543,10 @@ pick a target and finish it; this one is paid to spread its fire around and then
 the whole web apart at once. Against a lone boss it has nothing to tie to and is simply the worst
 gun in the fleet — which is exactly the shape its blurb always claimed and never actually had.
 
-**The Snare Field** replaced Weave of Life. For seven seconds a field hangs on the Weaver and drags
-every enemy round that crosses it down to **28% speed** — permanently, so a snared round stays
-slow after it leaves. Friendly fire is untouched. It is the only answer in the game to a *pattern*
-rather than to an individual shot: a Bulwark stops rounds at a wall, a Scout leaves, but the Weaver
-makes a whole screen readable. Nothing else scales into sector 24 the same way, and it does
-precisely nothing for the Weaver's own damage.
+**Snare Field** lasts ten seconds. Hostile rounds slow to **28% speed** on entry and
+shrink until they disappear after two seconds of exposure. Rounds that leave stay slow
+and keep their reduced size. Reentry resumes the countdown. Overlapping fields count
+once and friendly fire passes through.
 
 The old ability shielded and revived the crew, which was strong but was the third hull in a row
 whose answer to danger was more hit points. Losing the second barrel paid for both of these.
@@ -671,9 +719,8 @@ The host picks it in the lobby, and it is deliberately narrow. **Hard mode does 
 single health bar or damage number** — it changes *what you fight*:
 
 - **The rank and file promote far earlier and far more often.** Heavy ships start filtering into
-  the formations from **sector 4** instead of 11, and the promotion rate runs 30 points higher at
-  every depth after that. A sector-13 wave that would be 61% cannon fodder on normal is closer to
-  a third.
+  the formations from **sector 4** instead of 11. Hard mode adds 30 percentage points
+  to promotion chances, up to a maximum of 90%.
 - **The escort screen a boss arrives with is elites, not grunts.** That row is the only thing
   hard mode changes about a boss fight — the boss itself, its health, and everything it summons
   are all untouched, so the encounter you learned is still the encounter you fight.
@@ -733,7 +780,7 @@ Reliquary and The Last Light cannot be earned on somebody else's profile.
 
 Felling each of the four bosses; finishing on Hard; finishing beside at least one crewmate;
 three Starcoin positions in a run; twelve tips in a run; owning every permanent unlock; winning
-a Throne Race; and discovering both secret ships. **RESET PROGRESS** clears them along with
+a Throne Race, and discovering the Reliquary and the Last Light. **RESET PROGRESS** clears them along with
 everything else.
 
 ### The loadout
@@ -749,15 +796,15 @@ before each launch.
 | Munitions Contract | +25% damage and +15% bullet size |
 | Reinforced Frames | +2 starting hull |
 | Tuned Reactors | +15% move speed, −25% dash cooldown |
-| Field Requisition | Start the run with a free draft |
+| Field Requisition | Each pilot who equips it adds one free upgrade draft for everyone before Sector 1 |
 | Trade Licence | +2 items on your Starbase shelf |
 | Veteran's Escort | A free wingman joins you before every boss |
-| Munitions Locker | +1 ability charge at the start of every run |
+| Munitions Locker | +1 starting ability charge and 50% off your own Starbase ability charges |
 | The Black Ledger | Sector-clear drafts offer **4** upgrades instead of 3, and +20% cores |
 
-Reserve Bay, Field Requisition and the Black Ledger's core bonus are crew-wide — one pilot
-carrying them covers everybody. The rest are personal, including the Black Ledger's extra draft
-card and the Trade Licence's wider shelf.
+Field Requisition stacks across the crew. If two pilots equip it, everyone picks twice
+from two fresh drafts. Reserve Bay and the Black Ledger's core bonus apply once per crew.
+The rest are personal, including the Black Ledger's extra draft card and the Trade Licence's wider shelf.
 
 ### Rarity and build paths
 
@@ -782,7 +829,25 @@ distort the ratios. *Loaded Dice* is worth +15% luck each, tips at the bar +2%, 
 stat is capped, and at the cap 70/21/7/2 becomes 40/42/14/4. Luck also makes salvage worth more
 and repair drops more frequent.
 
-Contraband is deliberately a once-a-run sight rather than a tier you farm.
+| Upgrade | Rarity | Effect |
+| --- | --- | --- |
+| Twin Feed | Common | +25% fire rate and 12% smaller rounds. |
+| Incendiary Tips | Common | Hits ignite enemies. Fire rate falls 10%. |
+| Fragmentation Rounds | Common | A hit sends one fragment onward. Extra copies add two each (1, 3, 5, …). Each deals 15% of the original round’s base damage, with no crits, range bonuses or on-hit effects. |
+| Explosive Warhead | Uncommon | Hits deal 10%, 20% or 30% of bullet damage to other enemies within 100 pixels. The first copy reduces bullet speed by 20%. |
+| Missile Pods | Uncommon | Each hit has a 10% chance per stack (up to 40%) to launch a homing missile. It deals 200% of current damage to the target and 50% to other enemies within 40 pixels of impact. Missiles and fragments cannot launch more missiles. |
+| Arc Conduit | Uncommon | 25% chance to chain a hit to another enemy. Bullet damage falls 10%. |
+| Concussion Rounds | Uncommon | +10% bullet size and a 15% chance to stun. Concussed enemies take 20% more damage from all sources for 0.7 seconds. |
+| Battle Hymn | Uncommon | Each hit you land adds 3% move speed for one second. Unlimited stacks, one copy. |
+| Buzzsaw Drone | Uncommon | Each copy adds a blade orbiting 68 pixels from your ship. Contact deals twice your bullet damage, up to once per blade per target every 0.25 seconds. |
+| To The Moon! | Uncommon, crew | Raises the Starcoin maximum by 200%, from 2× to 6×. One copy per crew. |
+| Tether Beacon | Rare, crew | Each copy adds three seconds of immunity after a revive, including wreck rescues. Respawn time stays the same. |
+| Evasive Maneuvers | Rare | Wingmen have a 50% chance to take no damage on hit. Reliquary golems get 30%. One copy. |
+| Specialized Capacitor | Rare | Adds one empty ability slot. Bulwark gets three extra barrier health points instead. |
+| On the House | Rare | Each copy makes one random upgrade free on the initial shelf at every Starbase. Up to three copies. |
+| Mothership Shield Projector | Contraband | A wingman protects you from damage while it flies. Escorts can still be hit. Golems and drones cannot power the shield. |
+| Frenzy Module | Rare | A kill grants 15% fire rate for three seconds, up to three stacks. A second copy raises the bonus to 30% per stack. |
+| Taunting Megaphone | Contraband | Enemy fire above your ship drifts toward you. The closest eligible pilot wins if several carry one. One copy per pilot. |
 
 The strongest upgrades sit at the end of a **build path** rather than behind a lucky roll.
 They simply do not appear in your draft or on your shelf until you've earned the way in:
@@ -790,10 +855,13 @@ They simply do not appear in your draft or on your shelf until you've earned the
 | Upgrade | Needs first |
 | --- | --- |
 | Locksight Array *(contraband)* | 3 × Seeker Chips |
+| Mothership Shield Projector *(contraband)* | 1 × Escort Doctrine, even for a smuggled offer |
 | Phantom Protocol *(contraband)* | 2 × Ghost Protocol |
 | Tar Rounds *(contraband)* | 2 × Concussion Rounds |
 | Scrap Protocols | 1 × Salvage Magnet |
 | Death Blossom | 1 × Heavy Slugs |
+| Explosive Warhead | 1 × Heavy Slugs |
+| Missile Pods | 1 × Twinned Charge for drafted or purchased copies. Mecha-Man starts with one of the four stacks for free. |
 | Pyre Doctrine | 1 × Incendiary Tips |
 | Muster Beacon | 1 × Scrap Protocols |
 | Cascade Coils | 1 × Arc Conduit |

@@ -7,9 +7,13 @@ import { HUD_MECHANICS, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from '../public/pr
 // Every hull carries one active ability. It runs on charges bought at the
 // Starbase, so it's a resource to spend rather than a cooldown to sit on.
 export const ABILITIES = {
+  salvo: {
+    id: 'salvo', name: 'Solar Salvo',
+    desc: 'Deployed suits beam forward for 3s, dealing 250% damage every 0.25s. Tap E to deploy, hold E to recall.',
+  },
   freeze: {
     id: 'freeze', name: 'Stasis Wash',
-    desc: 'Freezes every hostile on screen for 5 seconds',
+    desc: 'Freezes enemies for 6 seconds and bosses for 3 seconds',
   },
   aegis: {
     id: 'aegis', name: 'Arc Barrier',
@@ -23,8 +27,7 @@ export const ABILITIES = {
   },
   weave: {
     id: 'weave', name: 'Snare Field',
-    desc: 'Spins a field around you for 7 seconds. Enemy fire that crosses it drags to a ' +
-      'crawl and stays slow. Your crew\'s shots pass clean through',
+    desc: 'For 10s, slow enemy fire and shrink it to nothing after 2s inside the field',
   },
   ranks: {
     id: 'ranks', name: 'Pull the Boys!',
@@ -32,9 +35,8 @@ export const ABILITIES = {
   },
   requiem: {
     id: 'requiem', name: 'Requiem',
-    desc: 'Plants a shrine that drags every core and wreck in. Spawns amalgam for every four ' +
-      'cores and can revive one friendly wreck. While it stands, tap again to raise one amalgam ' +
-      'at your hull. Hold to create a charge.',
+    desc: 'Plant a shrine that gathers cores, launches an amalgam every 6s and can revive one wreck. ' +
+      'Tap again to place a healing totem for 20% Choir. Hold with full Choir to make a charge.',
   },
   sortie: {
     id: 'sortie', name: 'Full Sortie',
@@ -167,6 +169,15 @@ export const SHIPS = [
     base: {
       maxHp: 2, speed: 312, fireRate: 3.2, damage: 1.3, bulletSpeed: 800, shots: 1,
       dashCd: 2.4, bulletSize: SHOT_MED, reliquary: true,
+    },
+  },
+  {
+    id: 'mecha', name: 'MECHA-MAN', unlockCost: 0, ability: 'salvo',
+    secret: true, secretCover: 'gaggle', secretColor: 'blood-orange',
+    blurb: 'One pilot, four suits and a set of Missile Pods. Deployed suits can recover your wreck. Repairs rebuild lost suits.',
+    base: {
+      maxHp: 4, speed: 340, fireRate: 5.9, damage: 1.2, bulletSpeed: 900, shots: 1,
+      dashCd: 2.5, bulletSize: SHOT_MED, hitR: 9,
     },
   },
   {
@@ -338,8 +349,8 @@ export const ARC = {
 };
 
 /** A panel's maximum is the hull it is bolted to, so Reinforced Frames helps. */
-export function arcPanelMax(maxHp) {
-  return Math.max(1, maxHp);
+export function arcPanelMax(maxHp, bonus = 0) {
+  return Math.max(1, maxHp) + bonus;
 }
 
 /** Which panel covers this bearing, or -1 if the shot is coming from behind. */
@@ -417,9 +428,10 @@ export function loomScale(n) {
 // The only answer in the game to a *pattern* rather than to an individual
 // round. A Bulwark stops shots at a wall; this makes a whole screen readable.
 export const SNARE = {
-  time: 7,            // seconds the field lasts
+  time: 10,           // seconds the field lasts
   r: HUD_MECHANICS.snareRadius,
   slow: 0.28,         // what an enemy round's speed is dragged down to
+  dissolve: 2,
 };
 
 // --- the Reliquary ----------------------------------------------------------
@@ -442,7 +454,7 @@ export const CHOIR = {
   // steady and all that changes is how long filling it takes.
   golem: HUD_MECHANICS.choirGolem,
   revive: HUD_MECHANICS.choirRevive,
-  amalgam: HUD_MECHANICS.choirAmalgam,
+  totem: HUD_MECHANICS.choirTotem,
   still: HUD_MECHANICS.choirStill,
   requiem: HUD_MECHANICS.choirRequiem,
   channelSlow: HUD_MECHANICS.choirChannelSlow,
@@ -469,23 +481,19 @@ export function golemCost(level) { return choirMax(level) * CHOIR.golem; }
 /** And what a rescue costs. */
 export function reviveCost(level) { return choirMax(level) * CHOIR.revive; }
 
-/** What one on-demand amalgam costs while a shrine is standing. */
-export function amalgamCost(level) { return choirMax(level) * CHOIR.amalgam; }
+export function totemCost(level) { return choirMax(level) * CHOIR.totem; }
 
-// --- her shrine -------------------------------------------------------------
-// Placed, not fired. It drags every core on the field into the bank, pays the
-// crew back in bodies for every few it swallows, or burns itself out to pull
-// one dead crewmate back from their wreck.
+export const TOTEM = {
+  r: 14, reach: HUD_MECHANICS.totemRadius, pulse: HUD_MECHANICS.totemPulse,
+  hp: HUD_MECHANICS.totemHp, life: 45,
+};
+
+// Shrines gather cores, send out timed amalgams and burn out on a rescue.
 export const SHRINE = {
   r: HUD_MECHANICS.shrineRadius,
   pull: 420,          // and how fast it drags it in
-  // Placing it costs a charge and nothing else. Once it stands, the Reliquary
-  // may spend Choir to raise one amalgam at her own hull without destroying it.
-  life: 60,           // seconds it stands — long enough to be a place, not a burst
-  // Counted in *cores*, not in the scrap they are worth. A single pickup from
-  // a decent enemy is worth eight or ten on its own, so counting value threw a
-  // body for almost every core that went in.
-  perAmalgam: 4,      // cores swallowed per kamikaze thrown
+  life: 60,
+  interval: 6,
   amalgamHp: 2,
   amalgamSpeed: 300,
   amalgamBlast: 96,
@@ -577,10 +585,10 @@ export const META_UPGRADES = [
   { id: 'm_dmg', name: 'Munitions Contract', desc: '+25% damage and +15% bullet size for the whole run', cost: 3 },
   { id: 'm_hp', name: 'Reinforced Frames', desc: '+2 starting hull', cost: 3 },
   { id: 'm_speed', name: 'Tuned Reactors', desc: '+15% move speed and −25% dash cooldown', cost: 2 },
-  { id: 'm_start', name: 'Field Requisition', desc: 'Start each run with a free upgrade draft', cost: 3 },
+  { id: 'm_start', name: 'Field Requisition', desc: 'Each pilot who equips this adds one free starting upgrade draft for the whole crew', cost: 3 },
   { id: 'm_stock', name: 'Trade Licence', desc: '+2 items on every Starbase shelf', cost: 3 },
   { id: 'm_wing', name: "Veteran's Escort", desc: 'A free wingman joins you before every boss', cost: 3 },
-  { id: 'm_charge', name: 'Munitions Locker', desc: '+1 ability charge at the start of every run', cost: 2 },
+  { id: 'm_charge', name: 'Munitions Locker', desc: '+1 starting ability charge and 50% off your ability charges at the Starbase', cost: 2 },
   { id: 'm_risk', name: 'The Black Ledger', desc: 'Sector-clear drafts offer 4 upgrades, and +20% cores earned', cost: 4 },
 ];
 
@@ -621,9 +629,15 @@ export function baseStats(shipId, meta = {}) {
     bulletSize: (b.bulletSize ?? 1) * (1 + 0.15 * on('m_dmg')),
     shots: b.shots ?? 1,
     splitStacks: 0,
+    warheads: 0,
+    missilePods: 0,
+    fragments: 0,
     pierce: b.pierce ?? 0,
     homing: b.homing ?? 0,
     chain: 0,
+    frenzy: 0,
+    hymn: false,
+    megaphone: false,
     chainJumps: 1,
     phantom: 0,
     crit: 0,
@@ -643,6 +657,12 @@ export function baseStats(shipId, meta = {}) {
     magnet: 1,
     luck: 0,
     drones: b.drones ?? 0,
+    buzzsaws: 0,
+    evasive: false,
+    projector: false,
+    maxCharges: MAX_CHARGES,
+    arcBonus: 0,
+    freeStock: 0,
     wingDmg: 1,
     bond: 0,
     allyBuff: 0,

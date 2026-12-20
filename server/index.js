@@ -557,8 +557,10 @@ function pushDraft(room) {
     const picked = Object.fromEntries([...g.players.values()].map(p => [p.id, p.picked]));
     const p = g.players.get(c.id);
     if (!p) continue;
+    c.openingRound = g.openingRound;
     send(c.ws, {
       t: 'draft', offers: p.offers || [], timer: g.phaseTimer,
+      label: g.level === 0 ? g.banner : undefined,
       coopetition: !!g.coopetition,
       turn: g.coopetition ? (g.draftOrder[0] ?? null) : null,
       order: g.coopetition ? [...g.draftOrder] : [],
@@ -616,6 +618,7 @@ function joinRoom(client, room) {
     room.dropped.delete(client.profileId);
     p = seat.p;
     p.id = client.id;
+    if (p.mecha) p.mecha.hold = null;
     p.input = { l: 0, r: 0, u: 0, d: 0, f: 0, dash: 0 };
     // their old colour may have been handed out while they were away
     if (roomPlayers(room).some(q => q.colorIdx === p.colorIdx)) {
@@ -625,6 +628,7 @@ function joinRoom(client, room) {
       room.teamOf.set(client.id, seat.team);
       room.games[seat.team].players.set(client.id, p);
     } else room.game.players.set(client.id, p);
+    if (p.mecha && !p.alive && p.wing.length) gameFor(room, client.id).dropHull(p, false, true);
     client.ship = p.shipId;
     send(client.ws, { t: 'err', m: `Welcome back — your run was held for you.` });
   } else {
@@ -727,6 +731,10 @@ wss.on('connection', (ws, req) => {
         const prof = getProfile(client);
         backfillSecretShipAwards(prof);
         prof.name = client.name;
+        if (/iron/i.test(client.name) && /man/i.test(client.name) && !prof.ships.includes('mecha')) {
+          prof.ships.push('mecha');
+          send(ws, { t: 'secret', ship: 'mecha' });
+        }
         client.ship = prof.ships.includes(m.ship) ? m.ship : 'scout';
         send(ws, { t: 'profile', profile: prof });
         saveProfiles();
@@ -759,7 +767,7 @@ wss.on('connection', (ws, req) => {
       case 'buyship': {
         const prof = getProfile(client);
         const s = shipById(m.id);
-        if (!s || prof.ships.includes(s.id)) break;
+        if (!s || s.secret || prof.ships.includes(s.id)) break;
         if (prof.medals < s.unlockCost) { send(ws, { t: 'err', m: `Need ${s.unlockCost} medals.` }); break; }
         prof.medals -= s.unlockCost; prof.ships.push(s.id);
         saveProfiles();
@@ -897,6 +905,9 @@ wss.on('connection', (ws, req) => {
           room.lastPhase = null;
           broadcast(room, { t: 'runstart', level: launch.level });
         }
+        // The client clears its refits on runstart, even when the new
+        // starting loadout has the same number of entries as the old one.
+        for (const c of room.clients) c.refits = null;
         break;
       }
       case 'input': {
@@ -908,6 +919,10 @@ wss.on('connection', (ws, req) => {
           // as long as this is set, not fired once like the charge abilities
           ab: m.ab ? 1 : 0,
         });
+        break;
+      }
+      case 'suit': {
+        if (g && (m.held === 0 || m.held === 1)) g.setSuitHeld(client.id, !!m.held, !!m.cancel);
         break;
       }
       case 'ability': {
@@ -1082,11 +1097,12 @@ const tickTimer = setInterval(() => {
       const priorPhase = raceActive(room) ? room.lastPhases[team] : room.lastPhase;
       const priorTurn = raceActive(room) ? room.lastDraftTurns[team] : room.lastDraftTurn;
 
-    // A timed-out coopetition pick advances inside the simulation rather than
-    // through a websocket message, so explicitly publish that new turn.
+    // A timeout or another Field Requisition can deal fresh cards without
+    // leaving the draft phase, even when the first picker stays the same.
     const draftTurn = g.coopetition && g.phase === PHASE.DRAFT
       ? (g.draftOrder[0] ?? null) : null;
-    if (g.phase === PHASE.DRAFT && g.phase === priorPhase && draftTurn !== priorTurn) {
+    if (g.phase === PHASE.DRAFT && g.phase === priorPhase &&
+        (draftTurn !== priorTurn || recipients.some(c => c.openingRound !== g.openingRound))) {
       pushDraft(room);
     }
 

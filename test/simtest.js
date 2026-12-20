@@ -533,6 +533,53 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
   probe.ws.close();
 }
 
+{
+  const pilot = new Bot('Iron Echo');
+  await pilot.ready;
+  pilot.send({ t: 'buyship', id: 'mecha' });
+  pilot.send({ t: 'hello', name: 'man Echo', ship: 'mecha' });
+  await sleep(200);
+  ok('a single keyword or a purchase cannot reveal Mecha-Man', !pilot.profile?.ships.includes('mecha'));
+  pilot.send({ t: 'hello', name: 'MAN-of-iRon', ship: 'mecha' });
+  await sleep(200);
+  ok('both callsign parts unlock the secret without buying The Lads',
+    pilot.profile?.ships.includes('mecha') && !pilot.profile.ships.includes('gaggle'));
+  pilot.send({ t: 'hello', name: 'Echo', ship: 'mecha' });
+  pilot.send({ t: 'create' });
+  pilot.send({ t: 'start' });
+  await sleep(300);
+  pilot.send({ t: 'suit', held: 1 });
+  pilot.send({ t: 'suit', held: 0 });
+  pilot.send({ t: 'ability', held: 1 });
+  await sleep(300);
+  const me = pilot.snap?.ps[0];
+  ok('the unlocked pilot keeps the ship and can deploy and fire over the wire',
+    me?.suits?.model === 'Mk-38' && me.suits.flying === 1 && me.wg[0][5] > 0 && me.ch === 0);
+  ok('Mecha-Man receives one starting Missile Pods refit',
+    pilot.refits?.length === 1 && pilot.refits[0].id === 'missilepods');
+  pilot.ws.close();
+}
+
+// Two starting drafts run back-to-back without an intervening phase change.
+{
+  const profile = Buffer.from(JSON.stringify({
+    v: 1, p: { unlocked: ['m_start'], equipped: ['m_start'] },
+  })).toString('base64url');
+  const crew = [1, 2].map(i => new Bot('Requisition' + i,
+    `sc_pid=${crypto.randomUUID()}; sc_profile=${profile}`));
+  await Promise.all(crew.map(b => b.ready));
+  crew[0].send({ t: 'create' });
+  await sleep(250);
+  crew[1].send({ t: 'join', code: crew[0].code });
+  await sleep(250);
+  crew[0].send({ t: 'start' });
+  const end = Date.now() + 6000;
+  while (Date.now() < end && !crew.every(b => b.snap?.lv === 1)) await sleep(100);
+  ok('both Field Requisition drafts reach each client before Sector 1',
+    crew.every(b => b.snap?.lv === 1 && b.refits?.length === 2 && b.snap.ps.every(p => p.ug === 2)));
+  for (const b of crew) b.ws.close();
+}
+
 // --- awards are shared by the whole crew ---------------------------------
 {
   ok('the catalogue arrives on the welcome',

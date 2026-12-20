@@ -469,7 +469,7 @@ ok('all four crew colours are defined in css and js',
     /this\.level \+ 1 >= FINAL_SECTOR/.test(gameSrc));
   ok('the payout is this Starbase\'s price times the roll',
     /investCost\(this\.level\) \* mult/.test(gameSrc) &&
-    /INVEST_MIN \+ this\.rng\(\) \* \(INVEST_MAX - INVEST_MIN\)/.test(gameSrc));
+    /INVEST_MIN \+ this\.rng\(\) \* \(this\.starcoinMax - INVEST_MIN\)/.test(gameSrc));
   ok('the figure shown is the one it paid on',
     /round the multiplier once and pay off \*that\*/.test(gameSrc));
   ok('the crew gets a pop-up when it settles',
@@ -593,7 +593,7 @@ ok('all four crew colours are defined in css and js',
     'one that launched this frame has nowhere to ease from');
   ok('the renderer reads past the identity field',
     /for \(const \[, fx, fy, fiv, home, fhp\] of p\.fg/.test(render) &&
-    /for \(const \[, wx, wy, wiv\] of p\.wg/.test(render));
+    /for \(const \[, wx, wy, wiv, model\] of p\.wg/.test(render));
   ok('a carrier\'s fighters are not gated on altitude',
     !/fireFrom/.test(gameSrc) && !/fireFrom/.test(ships),
     'divers and ambushes come from below any such line');
@@ -619,10 +619,13 @@ ok('all four crew colours are defined in css and js',
   })(), 'picking a hull and finding one should work the same way in both places');
   ok('turning the card over also flies what is now showing',
     /const pick = flipped \? secret\.secretCover : secret\.id;/.test(client) &&
-    /send\(\{ t: 'ship', id: pick \}\)/.test(client),
+    /selectHull\(pick\)/.test(client) && /send\(\{ t: 'ship', id \}\)/.test(client),
     'flipping and then having to click as well reads as a bug');
   ok('the lobby hides it from the list too',
-    /\.filter\(s => !s\.secret && prof\.ships\.includes\(s\.id\)\)/.test(client));
+    /\.filter\(s => !s\.secret && \(prof\.ships\.includes\(s\.id\)/.test(client));
+  ok('Mecha-Man has a blood-orange card behind the Lads even without the paid cover',
+    /secretCover: 'gaggle'/.test(ships) && /secret-mecha\{\s*border-color:#ff481f/.test(css) &&
+    client.includes('prof.ships.includes(secretForCover(s.id)?.id)'));
   ok('the flipped card is purple', /\.card\.ship\.secret\{/.test(css));
   ok('the Last Light card is neon yellow', /\.card\.ship\.secret-lastlight\{[\s\S]{0,80}#efff32/.test(css));
   ok('it is only ever handed out for losing at the Throne',
@@ -646,7 +649,7 @@ ok('all four crew colours are defined in css and js',
     const block = /const CHOIR_SPEND = \[([\s\S]*?)\];/.exec(client)?.[1] || '';
     const shares = [...block.matchAll(/, (CHOIR_\w+)\]/g)].map(m => m[1]);
     const values = {
-      CHOIR_AMALGAM: HUD_MECHANICS.choirAmalgam,
+      CHOIR_TOTEM: HUD_MECHANICS.choirTotem,
       CHOIR_GOLEM: HUD_MECHANICS.choirGolem,
       CHOIR_REVIVE: HUD_MECHANICS.choirRevive,
     };
@@ -655,7 +658,7 @@ ok('all four crew colours are defined in css and js',
   })());
   ok('client.js mirrors every Choir cost, not just the golem',
     CHOIR.golem === HUD_MECHANICS.choirGolem && CHOIR.revive === HUD_MECHANICS.choirRevive &&
-    CHOIR.amalgam === HUD_MECHANICS.choirAmalgam, 'all costs come from one module');
+    CHOIR.totem === HUD_MECHANICS.choirTotem, 'all costs come from one module');
   ok('the Choir has a meter, a wall count and a summoning bar',
     /id="hullChoir"/.test(html) && /\.hullchoir/.test(css) &&
     /chgolems/.test(client) && /chstill/.test(client));
@@ -790,7 +793,7 @@ ok('all four crew colours are defined in css and js',
     /playerHit\(p, x, y, r = 0\)/.test(gameSrc) &&
     /squadRadius\(p\.hp\)/.test(gameSrc));
   ok('rate of fire is the headcount',
-    /squadFire\(p\)/.test(gameSrc) && /p\.stats\.fireRate \* this\.squadFire\(p\)/.test(gameSrc));
+    /squadFire\(p\)/.test(gameSrc) && /this\.fireRate\(p\) \* this\.squadFire\(p\)/.test(gameSrc));
   ok('and shots leave from a random lad', /squadSlot\(\(this\.rng\(\) \* p\.hp\) \| 0\)/.test(gameSrc));
   ok('the HUD portrait shows the formation too', /renderer\.drawSquadron/.test(client));
   ok('and zooms out far enough for the whole V',

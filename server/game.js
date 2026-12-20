@@ -8,19 +8,22 @@ import {
   ANOMALY, anomalyFor, supernovaTime,
 } from './constants.js';
 import {
-  baseStats, shipById, abilityFor, MAX_CHARGES, FIGHTER,
+  baseStats, shipById, abilityFor, FIGHTER,
   squadRadius, squadSlot, squadRate, SQUAD, RAIL, railScale,
   ARC, arcPanelMax, arcPanelAt, arcReach, RIFT, riftExit, LOOM, SNARE, SHOT, shotRadius,
-  CHOIR, SHRINE, choirMax, golemCost, reviveCost, amalgamCost, LAST_LIGHT,
+  CHOIR, SHRINE, TOTEM, choirMax, golemCost, reviveCost, totemCost, LAST_LIGHT,
 } from './ships.js';
 import { rollOffers, getUpgrade, CONTRABAND_REQUISITION, SPLIT_TAX } from './upgrades.js';
 import { BOSSES } from './bosses.js';
 import {
+  resetSuits, refit, repairSuits, occupy, deploy, stepRecall, flySuit, hullCount, hiredCount, suitSnapshot,
+} from './mecha.js';
+import {
   rollStock, stockFor, servicePrice, SERVICES, MAX_WINGMEN, TIP_LUCK,
-  investCost, INVEST_MIN, INVEST_MAX, chargeBlocked,
+  investCost, INVEST_MIN, INVEST_MAX, chargeBlocked, chargePrice, upgradePrice,
 } from './starbase.js';
 import { getContract, rollContracts, publicView } from './contracts.js';
-import { ENEMY_FLAGS as EF } from '../public/protocol.js';
+import { ENEMY_FLAGS as EF, HUD_MECHANICS } from '../public/protocol.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -60,6 +63,7 @@ const ARCHETYPES = {
   [ENEMY_KIND.PRAETORIAN]: { hp: 42, r: 30, score: 800, speed: 1.0,  fire: 2.4, dive: 0,    cores: 60 },
   [ENEMY_KIND.SPLITTER]:   { hp: 4,  r: 18, score: 110, speed: 1.1,  fire: 0,    dive: 1.2, cores: 7 },
   [ENEMY_KIND.MINE_LAYER]: { hp: 8,  r: 21, score: 270, speed: 0.7,  fire: 0.34, dive: 0,   cores: 18 },
+  [ENEMY_KIND.MAULER]:    { hp: 18, r: 29, score: 370, speed: 0.84, fire: 0, dive: 3.2, cores: 25 },
 };
 
 // Radians per second a bullet may turn, per point of `homing`. Deliberately
@@ -88,7 +92,7 @@ const SQUAD_MOXIE_MIN = SQUAD.moxieMin;
  */
 function arcPanels(p) {
   if (!p.stats.barrier) return null;
-  const max = arcPanelMax(p.stats.maxHp);
+  const max = arcPanelMax(p.stats.maxHp, p.stats.arcBonus);
   if (!p.arc || p.arc.length !== ARC.panels) {
     p.arc = Array.from({ length: ARC.panels }, () => ({ hp: max, down: false }));
   }
@@ -135,6 +139,12 @@ const STARBASE_COUNTDOWN = 45;
 
 // Seconds of holding station needed to knit one shield layer back together.
 const SHIELD_REGEN_HOLD = 4;
+const SAW_SPEED = 7.5; // radians per second
+const SAW_HIT_INTERVAL = 0.25;
+const WARHEAD_RADIUS = 100;
+const MISSILE_RADIUS = 40;
+const MISSILE_SPEED = 630;
+const FRAGMENT_SPEED = 520;
 
 // A Tank now and then flies with a captured escort you can free by killing it.
 const CAPTIVE_CHANCE = 0.09;
@@ -168,6 +178,8 @@ const CORNERS = [
   { x: WORLD_W + 90, y: WORLD_H * 0.52, cx: WORLD_W * 0.2, cy: WORLD_H * 0.42 },
 ];
 
+const MAX_ROWS = 4, MAX_COLS = 10;
+const ENEMY_CAP = MAX_ROWS * MAX_COLS;
 const SUPPORT_KINDS = new Set([ENEMY_KIND.WARDER, ENEMY_KIND.CANTOR]);
 const WARDER_REDUCTION = 0.45;   // shielded enemies take 45% of incoming damage
 const CANTOR_RATE = 1.7;         // buffed enemies fire this much faster
@@ -187,6 +199,7 @@ export class Game {
     this.hulls = [];
     this.shrines = [];
     this.amalgams = [];
+    this.totems = [];
     this.ebullets = [];
     this.pickups = [];
     this.beams = [];
@@ -202,7 +215,9 @@ export class Game {
     this.medals = 0;
     this.livesBought = 0;
     this.coreMult = 1;
-    this.respawnScale = 1;
+    this.reviveGrace = 0;
+    this.starcoinMax = INVEST_MAX;
+    this.crewUniques = new Set();
     this.draftSlots = 3;
     this.formT = 0;
     this.diveTimer = 2;
@@ -215,6 +230,8 @@ export class Game {
     this.finalStats = null;
     this.bossRef = null;
     this.coopetition = false;
+    this.openingDrafts = 0;
+    this.openingRound = 0;
     this.draftOrder = [];
     this.sharedOffers = [];
     this.sbOrder = [];
@@ -237,7 +254,11 @@ export class Game {
 
   id() { return this.nextId++; }
   emit(type, data) { this.events.push({ t: type, ...data }); }
-  addEnemy(e) { this.enemies.push(e); return e; }
+  addEnemy(e) {
+    if (this.enemies.length >= ENEMY_CAP) return null;
+    this.enemies.push(e);
+    return e;
+  }
 
   // Compatibility for the debug console and older tests. Runtime economy
   // code uses the per-pilot helpers below; assigning here funds every wallet.
@@ -299,6 +320,7 @@ export class Game {
       // and anything shot down sits in `lost` until the deck rebuilds it
       fighters: [], bay: stats.bay, lost: 0, rebuildT: 0, fieldT: 0,
       rampT: 0, moxie: SQUAD_MOXIE_MIN, streak: 0, loomLast: null, snareT: 0,
+      frenzyStacks: [], hymnStacks: [],
       choir: 0, stillT: 0, golems: [], requiemT: 0, requiemHeld: false,
       requiemUsed: false, requiemCompleted: false, choirChannel: 0,
       ll: null, seraph: [],
@@ -314,7 +336,7 @@ export class Game {
       meta: meta || {},
     };
     if (p.stats.shieldMax > 0) p.shield = p.stats.shieldMax;
-    if (p.stats.lastLight) this.resetLastLight(p);
+    this.setupHull(p);
     this.players.set(id, p);
     return p;
   }
@@ -334,7 +356,9 @@ export class Game {
   /** Put a reconnecting pilot at the end of any choice queue they had not finished. */
   restorePlayerTurn(id) {
     const p = this.players.get(id);
-    if (!p || !this.coopetition) return;
+    if (!p) return;
+    this.refreshCrewOffers(p);
+    if (!this.coopetition) return;
     if (this.phase === PHASE.DRAFT && !p.picked && !this.draftOrder.includes(id)) {
       const queueWasEmpty = this.draftOrder.length === 0;
       p.offers = this.sharedOffers;
@@ -361,12 +385,13 @@ export class Game {
     p.respawn = 0; p.invuln = 120; p.ghost = 0;
     p.shield = stats.shieldMax; p.shieldT = 0;
     p.fireT = 0; p.droneT = 0; p.dashT = 0; p.dashing = 0; p.riftT = 0;
-    p.charges = Math.min(MAX_CHARGES, 1 + (p.meta?.m_charge ? 1 : 0));
+    p.charges = Math.min(stats.maxCharges, 1 + (p.meta?.m_charge ? 1 : 0));
     p.abT = 0; p.arcOn = false; p.arc = null; p.arcRegenT = 0;
     p.wing = []; p.wingBought = 0;
     p.fighters = []; p.bay = stats.bay; p.lost = 0; p.rebuildT = 0; p.fieldT = 0;
     p.launchSide = -1;
     p.rampT = 0; p.moxie = SQUAD_MOXIE_MIN; p.streak = 0; p.loomLast = null; p.snareT = 0;
+    p.frenzyStacks = []; p.hymnStacks = [];
     p.choir = 0; p.stillT = 0; p.golems = []; p.idleT = 0;
     p.requiemT = 0; p.requiemHeld = false; p.requiemUsed = false;
     p.requiemCompleted = false; p.choirChannel = 0;
@@ -381,7 +406,13 @@ export class Game {
     p.sbRerolls = 0; p.sbTips = 0; p.sbFreeRerolls = 0;
     p.ready = false;
     p.input = { l: 0, r: 0, u: 0, d: 0, f: 0, dash: 0, ab: 0 };
+    this.setupHull(p);
+  }
+
+  setupHull(p) {
     if (p.stats.lastLight) this.resetLastLight(p);
+    resetSuits(p, this.rng);
+    if (p.mecha) this.applyUpgrade(p, getUpgrade('missilepods'));
   }
 
   /** Restore the flagship as a complete ten-point composite. */
@@ -468,6 +499,7 @@ export class Game {
 
   /** Combat repairs rebuild the last subsystem lost before reinforcing the core. */
   healPlayer(p, amount = 1, full = false) {
+    if (p.mecha) return repairSuits(p, amount, full);
     if (!p.stats.lastLight || !p.ll) {
       p.hp = full ? p.stats.maxHp : Math.min(p.stats.maxHp, p.hp + amount);
       return;
@@ -516,6 +548,19 @@ export class Game {
     this.syncLastLight(p);
   }
 
+  setSuitHeld(id, held, cancel = false) {
+    const p = this.players.get(id);
+    if (!p?.mecha) return;
+    const m = p.mecha;
+    const active = p.alive && (this.phase === PHASE.COMBAT || this.phase === PHASE.LEVEL_INTRO);
+    if (held) {
+      if (active && !m.hold) m.hold = { delay: 0.4, recalling: false };
+    } else {
+      if (active && !cancel && m.hold && !m.hold.recalling) deploy(this, p);
+      m.hold = null;
+    }
+  }
+
   setInput(id, input) {
     const p = this.players.get(id);
     if (p) p.input = input;
@@ -538,7 +583,7 @@ export class Game {
       p.requiemT = 0;
       p.requiemUsed = false;
       p.requiemCompleted = false;
-      const canChannel = p.alive && p.choir >= choirMax(this.level) && p.charges < MAX_CHARGES;
+      const canChannel = p.alive && p.choir >= choirMax(this.level) && p.charges < p.stats.maxCharges;
       if (!canChannel) p.requiemUsed = this.useAbility(id);
       return p.requiemUsed;
     }
@@ -563,7 +608,9 @@ export class Game {
     this.lives = 3 + (anyHas('m_life') ? 1 : 0);
     // the Black Ledger pays as well as it deals
     this.coreMult = 1 + (anyHas('m_risk') ? 0.2 : 0);
-    this.respawnScale = 1;
+    this.reviveGrace = 0;
+    this.starcoinMax = INVEST_MAX;
+    this.crewUniques.clear();
     this.level = 0;
     this.score = 0;
     this.cores = 0;
@@ -594,16 +641,26 @@ export class Game {
     this.sectorT = 0;
     this.ctr = this.freshCounters();
     this.enemies.length = 0; this.pbullets.length = 0; this.rifts.length = 0;
-    this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0;
+    this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0; this.totems.length = 0;
     this.ebullets.length = 0; this.pickups.length = 0; this.beams.length = 0;
     this.spawnQueue.length = 0; this.events.length = 0;
 
+    // Count once at launch so joins and disconnects cannot change the grant.
+    this.openingDrafts = 0;
+    this.openingRound = 0;
     for (const p of this.players.values()) {
       this.resetPlayerForRun(p);
+      if (p.meta?.m_start) this.openingDrafts++;
     }
 
-    if (anyHas('m_start')) this.beginDraft('FIELD REQUISITION');
+    if (this.openingDrafts) this.beginOpeningDraft();
     else this.beginLevel();
+  }
+
+  beginOpeningDraft() {
+    this.openingRound++;
+    const progress = this.openingDrafts > 1 ? ` ${this.openingRound}/${this.openingDrafts}` : '';
+    this.beginDraft('FIELD REQUISITION' + progress);
   }
 
   /**
@@ -627,13 +684,13 @@ export class Game {
     this.sharedOffers = [];
     this.sbOrder = [];
     this.enemies.length = 0; this.pbullets.length = 0; this.rifts.length = 0;
-    this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0;
+    this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0; this.totems.length = 0;
     this.ebullets.length = 0; this.pickups.length = 0; this.beams.length = 0;
     this.spawnQueue.length = 0; this.events.length = 0;
     for (const p of this.players.values()) {
       p.x = WORLD_W / 2 + (p.colorIdx - 1.5) * 90;
       p.y = WORLD_H - 110; p.vx = 0; p.vy = 0;
-      p.alive = true; p.out = false; p.respawn = 0; p.invuln = 180; p.ghost = 0;
+      p.alive = true; p.out = false; p.respawn = 0; p.invuln = 180 + this.reviveGrace; p.ghost = 0;
       p.hp = p.stats.maxHp; p.shield = p.stats.shieldMax; p.shieldT = 0;
       p.cores = 0; p.invested = 0; p.sbPayout = null;
       p.ramHits = new Set(); p.fieldRamHits = new Set();
@@ -645,7 +702,9 @@ export class Game {
       p.fx = { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 };
       p.input = { l: 0, r: 0, u: 0, d: 0, f: 0, dash: 0, ab: 0 };
       if (p.ll) this.healPlayer(p, 0, true);
+      if (p.mecha) occupy(p, null, true);
       for (const w of p.wing) {
+        if (w.suit) { w.laser = 0; continue; }
         w.hp = 1; w.invuln = WING_SECTOR_GRACE;
         w.x = p.x + w.off; w.y = p.y + 10;
       }
@@ -678,10 +737,12 @@ export class Game {
     this.ebullets.length = 0;
     for (const p of this.players.values()) {
       if (p.out) {
-        p.out = false; p.alive = true; p.hp = 1; p.invuln = 150;
+        p.out = false; p.alive = true; p.hp = 1; p.invuln = 150 + this.reviveGrace;
         p.lightHalfRespawn = false;
         this.coreOnlyLastLight(p);
+        if (p.mecha) occupy(p);
       }
+      p.frenzyStacks.length = p.hymnStacks.length = 0;
       p.picked = null; p.offers = null;
       p.sbStock = null; p.sbBought = []; p.sbReady = false;
       p.fx = { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 };
@@ -689,6 +750,7 @@ export class Game {
       // the opening seconds of the very next sector
       for (const w of p.wing) {
         w.invuln = Math.max(w.invuln, WING_SECTOR_GRACE);
+        if (w.suit) continue;
         w.x = p.x + w.off; w.y = p.y + 10;
       }
       // A sector break recalls every sortie — nothing is left stranded in open
@@ -766,8 +828,8 @@ export class Game {
       return;
     }
 
-    const cols = Math.min(10, 6 + Math.floor(n / 3));
-    const rows = Math.min(5, 2 + Math.floor((n + 1) / 3));
+    const cols = Math.min(MAX_COLS, 6 + Math.floor(n / 3));
+    const rows = Math.min(MAX_ROWS, 2 + Math.floor((n + 1) / 3));
     let order = 0;
     let supports = 0;
     // The nastier archetypes are introduced slowly — early sectors should be
@@ -777,6 +839,8 @@ export class Game {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (modifier === 'elite_screen' && (r + c) % 3 === 0) continue;
+        // Reserve a berth for the contract's patrol even at full strength.
+        if (modifier === 'praetorian' && order === ENEMY_CAP - 1) continue;
         let kind = ENEMY_KIND.GRUNT;
         const roll = this.rng();
 
@@ -924,6 +988,8 @@ export class Game {
       p.invuln = 0;
       p.ghost = 0;
       p.shield = 0;
+      // The sector deadline destroys escorts too, ending their projection.
+      while (p.wing.length) this.killWingman(p, p.wing[0]);
       if (p.ll) p.ll.mantle = 0;
       this.hurtPlayer(p, Math.max(p.stats.maxHp, LAST_LIGHT.parts.length + 1) + 10);
     }
@@ -970,6 +1036,7 @@ export class Game {
     if (n >= 8 && r > 0.88) return ENEMY_KIND.BASTION;
     if (n >= 5 && r > 0.80) return ENEMY_KIND.TANK;
     if (n >= 6 && r > 0.74) return this.rng() < 0.5 ? ENEMY_KIND.WARDER : ENEMY_KIND.CANTOR;
+    if (n >= 16 && r > 0.66) return ENEMY_KIND.MAULER;
     if (r > 0.55) return ENEMY_KIND.SHOOTER;
     if (r > 0.28) return ENEMY_KIND.WEAVER;
     return ENEMY_KIND.GRUNT;
@@ -1006,7 +1073,7 @@ export class Game {
         const c = CORNERS[q.corner];
         this.emit('incoming', { x: c.x, y: c.y });
       }
-      if (this.sectorT >= q.at) {
+      if (this.sectorT >= q.at && this.enemies.length < ENEMY_CAP) {
         this.spawnRaider(q);
         this.spawnQueue.splice(i, 1);
       }
@@ -1064,15 +1131,15 @@ export class Game {
     // harder — the sector you fight in stays the same, the roster does not.
     const d = this.diff;
     const chance = n < d.promoteFrom ? 0
-      : Math.min(0.9, (n < 16 ? 0.25 : n < 21 ? 0.45 : 0.65) + d.promoteBoost);
+      : Math.min(0.9, (n < 16 ? 0.28 : n < 21 ? 0.50 : 0.72) + d.promoteBoost);
     if (chance === 0 || this.rng() >= chance) return kind;
 
     // deeper sectors promote further up the ladder
     const table = n < 16
-      ? [[ENEMY_KIND.SHOOTER, 6], [ENEMY_KIND.TANK, 3], [ENEMY_KIND.BASTION, 1]]
+      ? [[ENEMY_KIND.SHOOTER, 4], [ENEMY_KIND.TANK, 5], [ENEMY_KIND.BASTION, 1]]
       : n < 21
-        ? [[ENEMY_KIND.SHOOTER, 4], [ENEMY_KIND.TANK, 4], [ENEMY_KIND.BASTION, 2], [ENEMY_KIND.ELITE, 1]]
-        : [[ENEMY_KIND.SHOOTER, 2], [ENEMY_KIND.TANK, 4], [ENEMY_KIND.BASTION, 3], [ENEMY_KIND.ELITE, 3]];
+        ? [[ENEMY_KIND.SHOOTER, 4], [ENEMY_KIND.TANK, 4], [ENEMY_KIND.BASTION, 2], [ENEMY_KIND.ELITE, 1], [ENEMY_KIND.MAULER, 3]]
+        : [[ENEMY_KIND.SHOOTER, 2], [ENEMY_KIND.TANK, 4], [ENEMY_KIND.BASTION, 3], [ENEMY_KIND.ELITE, 3], [ENEMY_KIND.MAULER, 5]];
     const total = table.reduce((s, [, w]) => s + w, 0);
     let r = this.rng() * total;
     for (const [k, w] of table) { r -= w; if (r <= 0) return k; }
@@ -1214,14 +1281,16 @@ export class Game {
       const slots = pilots.length === MAX_PLAYERS ? 4 : 3;
       this.sharedOffers = leader ? rollOffers(leader, slots, this.rng, {
         ...(tier ? { rarity: tier, contraband: tier === 'rare' ? CONTRABAND_REQUISITION : 0 } : {}),
-        players: pilots,
+        players: pilots, exclude: this.crewUniques,
       }) : [];
       for (const p of pilots) { p.offers = this.sharedOffers; p.picked = null; }
     } else for (const p of pilots) {
       // the Black Ledger widens its owner's draft, not the whole crew's
       // only the rare tier smuggles contraband; that is what makes it the prize
-      p.offers = rollOffers(p, this.draftSlotsFor(p), this.rng,
-        tier ? { rarity: tier, contraband: tier === 'rare' ? CONTRABAND_REQUISITION : 0 } : {});
+      p.offers = rollOffers(p, this.draftSlotsFor(p), this.rng, {
+        rarity: tier, contraband: tier === 'rare' ? CONTRABAND_REQUISITION : 0,
+        exclude: this.crewUniques,
+      });
       p.picked = null;
     }
     if (tier) this.rareRequisition = false;
@@ -1233,7 +1302,7 @@ export class Game {
     if (this.coopetition && this.draftOrder[0] !== playerId) return false;
     if (!p.offers?.some(o => o.id === upgradeId)) return false;
     const u = getUpgrade(upgradeId);
-    if (!u) return false;
+    if (!u || this.crewUniques.has(u.id)) return false;
     p.picked = upgradeId;
     this.applyUpgrade(p, u);
     this.emit('pick', { p: playerId });
@@ -1260,13 +1329,26 @@ export class Game {
     const to = others.length
       ? others[Math.min(others.length - 1, (this.rng() * others.length) | 0)]
       : p;
-    to.stats.maxHp += 1;
-    to.hp = Math.min(to.stats.maxHp, to.hp + 1);
-    if (to.ll) this.reconcileLastLightMax(to, to.stats.maxHp, to.hp);
-    to.stats.speed *= 1.1;
+    refit(to, this.rng, () => {
+      to.stats.maxHp += 1;
+      to.hp = Math.min(to.stats.maxHp, to.hp + 1);
+      if (to.ll) this.reconcileLastLightMax(to, to.stats.maxHp, to.hp);
+      to.stats.speed *= 1.1;
+    });
     this.emit('gift', { x: to.x, y: to.y, c: to.colorIdx, from: p.colorIdx, self: to === p ? 1 : 0 });
     return to;
   }
+
+  fireRate(p) { return p.stats.fireRate * (1 + p.stats.frenzy * p.frenzyStacks.length); }
+  damageMultiplier(p, alive = this.alivePlayers()) {
+    let mult = Math.max(0.2, 1 - p.stats.allyPenalty);
+    if (p.stats.bond && alive.some(q => q !== p && dist2(p.x, p.y, q.x, q.y) < 220 * 220)) {
+      mult += p.stats.bond;
+    }
+    for (const q of alive) if (q !== p && q.stats.allyBuff > 0) mult += q.stats.allyBuff;
+    return mult;
+  }
+  moveSpeed(p) { return p.stats.speed * (1 + 0.03 * p.hymnStacks.length); }
 
   /** How far Redshift has wound up: 0 when freshly hit, 1 after a clean run. */
   rampK(p) {
@@ -1289,19 +1371,41 @@ export class Game {
   titheHull(p) {
     for (const q of this.players.values()) {
       if (q === p) continue;
-      q.stats.maxHp = Math.max(1, q.stats.maxHp - 1);
-      q.hp = Math.min(q.hp, q.stats.maxHp);
+      refit(q, this.rng, () => {
+        q.stats.maxHp = Math.max(1, q.stats.maxHp - 1);
+        q.hp = Math.min(q.hp, q.stats.maxHp);
+      });
       if (q.ll) this.reconcileLastLightMax(q, q.stats.maxHp, q.hp);
       this.emit('hurt', { x: q.x, y: q.y, c: q.colorIdx });
     }
   }
 
+  // Personal shelves and drafts may have rolled the same crew-only card
+  // before another pilot claimed it. Keep the slot and any free price.
+  refreshCrewOffers(p) {
+    const shop = this.phase === PHASE.STARBASE;
+    const cards = shop ? p.sbStock : this.phase === PHASE.DRAFT && !this.coopetition && !p.picked
+      ? p.offers : null;
+    for (const card of cards || []) {
+      if (!this.crewUniques.has(card.id)) continue;
+      const exclude = new Set([...this.crewUniques, ...cards.map(o => o.id)]);
+      const [replacement] = rollOffers(p, 1, this.rng, { rarity: card.rarity, exclude });
+      Object.assign(card, replacement);
+      if (shop && card.cost !== 0) card.cost = upgradePrice(card.rarity, this.level);
+    }
+  }
+
   applyUpgrade(p, u) {
+    if (u.crewUnique) {
+      if (this.crewUniques.has(u.id)) return;
+      this.crewUniques.add(u.id);
+      for (const q of this.players.values()) this.refreshCrewOffers(q);
+    }
     p.upgradeCounts[u.id] = (p.upgradeCounts[u.id] || 0) + 1;
     p.upgradeList.push({ id: u.id, name: u.name, rarity: u.rarity });
-    u.apply(p, this);
+    refit(p, this.rng, () => u.apply(p, this));
     p.stats.maxHp = Math.max(1, Math.round(p.stats.maxHp));
-    p.hp = clamp(p.hp, 1, p.stats.maxHp);
+    p.hp = p.mecha ? Number(p.alive) : clamp(p.hp, 1, p.stats.maxHp);
     if (p.ll) {
       // Locksight cannot turn a composite flagship into a one-pixel hull. It
       // strips every reinforced core point, then seals one real capability.
@@ -1421,7 +1525,7 @@ export class Game {
     this.ebullets.length = 0;
     this.pbullets.length = 0;
     this.rifts.length = 0;          // no doors left open across a dock
-    this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0;
+    this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0; this.totems.length = 0;
     const rarity = this.rareRequisition || undefined;   // 'uncommon' | 'rare'
     for (const p of this.players.values()) {
       // Starcoin positions belong to the pilot who paid for them. Every pilot
@@ -1430,17 +1534,19 @@ export class Game {
       if (p.invested > 0) {
         // round the multiplier once and pay off *that*, so the figure shown
         // to this pilot is exactly the one their personal position paid on.
-        const mult = +(INVEST_MIN + this.rng() * (INVEST_MAX - INVEST_MIN)).toFixed(2);
+        const mult = +(INVEST_MIN + this.rng() * (this.starcoinMax - INVEST_MIN)).toFixed(2);
         const paid = Math.round(investCost(this.level) * mult);
         p.cores += paid;
         p.sbPayout = { staked: p.invested, paid, mult };
         p.invested = 0;
         this.emit('payout', { p: p.id, paid, up: paid >= p.sbPayout.staked ? 1 : 0 });
       }
-      if (p.out) { p.out = false; p.alive = true; p.hp = 1; }
+      if (p.out) { p.out = false; p.alive = true; p.hp = 1; p.invuln = 150 + this.reviveGrace; }
+      if (p.mecha && p.alive && p.mecha.pilot.state === 'lost') occupy(p);
       p.shield = p.stats.shieldMax;          // the dock tops your barrier up
       p.shieldT = 0;
-      p.sbStock = rollStock(p, this.level, this.rng, this.stockSlotsFor(p), rarity);
+      p.sbStock = rollStock(p, this.level, this.rng, this.stockSlotsFor(p), rarity,
+        { initial: true, exclude: this.crewUniques });
       p.sbBought = [];
       p.sbReady = false;
       p.sbRerolls = 0;
@@ -1466,7 +1572,7 @@ export class Game {
       if (idx < 0) return false;
       const item = p.sbStock[idx];
       const u = getUpgrade(upId);
-      if (!u) return false;
+      if (!u || this.crewUniques.has(u.id)) return false;
       if (!this.spendCores(p, item.cost)) return false;
       p.sbStock.splice(idx, 1);
       p.sbBought.push({ id: u.id, name: u.name });
@@ -1479,7 +1585,7 @@ export class Game {
     const svc = itemId.slice(4);
 
     if (svc === 'repair') {
-      if (p.hp >= p.stats.maxHp && !(p.ll?.lost.length)) return false;
+      if (hullCount(p) >= p.stats.maxHp && !(p.ll?.lost.length)) return false;
       const cost = p.stats.freeRepair ? 0 : servicePrice('repair', this.level);
       if (!this.spendCores(p, cost)) return false;
       this.healPlayer(p, 1);
@@ -1499,7 +1605,7 @@ export class Game {
     if (svc === 'charge') {
       // the same test the shop greys the card out with
       if (chargeBlocked(p)) return false;
-      const cost = servicePrice('charge', this.level, p.charges);
+      const cost = chargePrice(p, this.level);
       if (!this.spendCores(p, cost)) return false;
       p.charges++;
       this.emit('buy', { p: playerId, k: 'charge' });
@@ -1507,7 +1613,7 @@ export class Game {
     }
 
     if (svc === 'wingman') {
-      if (p.wing.length >= MAX_WINGMEN) return false;
+      if (hiredCount(p) >= MAX_WINGMEN) return false;
       const cost = servicePrice('wingman', this.level, p.wingBought || 0);
       if (!this.spendCores(p, cost)) return false;
       p.wingBought = (p.wingBought || 0) + 1;
@@ -1522,7 +1628,8 @@ export class Game {
       if (!this.spendCores(p, cost)) return false;
       if (free) p.sbFreeRerolls--;
       else p.sbRerolls = (p.sbRerolls || 0) + 1;
-      p.sbStock = rollStock(p, this.level, this.rng, this.stockSlotsFor(p));
+      p.sbStock = rollStock(p, this.level, this.rng, this.stockSlotsFor(p), undefined,
+        { exclude: this.crewUniques });
       this.emit('buy', { p: playerId, k: 'reroll' });
       return true;
     }
@@ -1546,7 +1653,7 @@ export class Game {
       p.sbTips = (p.sbTips || 0) + 1;
       this.tipCount++;                     // the bar tab resets, the run total does not
       if (this.tipCount >= 12) this.award('generous');
-      p.stats.luck += TIP_LUCK;
+      refit(p, this.rng, () => { p.stats.luck += TIP_LUCK; });
       this.emit('tip', { p: playerId, x: p.x, y: p.y, c: p.colorIdx });
       this.emit('buy', { p: playerId, k: 'tip' });
       return true;
@@ -1598,7 +1705,9 @@ export class Game {
         this.phaseTimer -= dt;
         if (this.phaseTimer <= 0) {
           this.autoPickRemaining();
-          if (!this.coopetition || this.draftOrder.length === 0) this.nextSector();
+          if (this.coopetition && this.draftOrder.length) return;
+          if (this.level === 0 && this.openingRound < this.openingDrafts) this.beginOpeningDraft();
+          else this.nextSector();
         }
         return;
       case PHASE.STARBASE:
@@ -1638,6 +1747,7 @@ export class Game {
     this.stepHulls(dt);
     this.stepShrines(dt);
     this.stepAmalgams(dt);
+    this.stepTotems(dt);
     this.stepWebs(dt);
     this.stepEnemies(dt);
     this.stepBullets(dt);
@@ -1647,7 +1757,7 @@ export class Game {
     this.checkContractFailure();
 
     // a running battle isn't over until the last wave has come and gone
-    if (this.enemies.length === 0 && this.spawnQueue.length === 0) {
+    if (this.enemies.length === 0 && this.spawnQueue.length === 0 && !this.suitRescuePending()) {
       this.phase = PHASE.LEVEL_CLEAR;
       this.phaseTimer = 2.6;
       this.banner = this.level >= FINAL_SECTOR ? 'THE THRONE IS EMPTY' : 'SECTOR CLEAR';
@@ -1658,9 +1768,9 @@ export class Game {
       // Triage Protocol pays out the moment the sector is quiet
       for (const q of this.players.values()) {
         if (q.out || !q.alive || !q.stats.sectorHeal) continue;
-        const before = q.hp;
+        const before = hullCount(q);
         this.healPlayer(q, q.stats.sectorHeal);
-        if (q.hp > before) this.emit('spawn', { x: q.x, y: q.y, c: q.colorIdx });
+        if (hullCount(q) > before) this.emit('spawn', { x: q.x, y: q.y, c: q.colorIdx });
       }
       this.emit('clear', {});
       this.settleContract();
@@ -1688,6 +1798,11 @@ export class Game {
   stepPlayers(dt, frozen) {
     const alive = this.alivePlayers();
     for (const p of this.players.values()) {
+      // Each hit/kill expires independently. The oldest stack is always first.
+      for (const stacks of [p.frenzyStacks, p.hymnStacks]) {
+        for (let i = 0; i < stacks.length; i++) stacks[i] -= dt;
+        while (stacks.length && stacks[0] <= 1e-9) stacks.shift();
+      }
       if (p.invuln > 0) p.invuln -= dt * 60;
       if (p.ghost > 0) p.ghost -= dt;
       if (p.abT > 0) p.abT -= dt;
@@ -1716,8 +1831,9 @@ export class Game {
               else this.healPlayer(p, 0, true);
               p.lightHalfRespawn = false;
             }
+            if (p.mecha) occupy(p, null, true);
             p.shield = p.stats.shieldMax;
-            p.invuln = 140;
+            p.invuln = 140 + this.reviveGrace;
             p.x = clamp(p.x, 60, WORLD_W - 60);
             p.y = WORLD_H - 110;
             this.emit('spawn', { x: p.x, y: p.y, c: p.colorIdx });
@@ -1741,7 +1857,7 @@ export class Game {
         ? (this.lightOnline(p, 'engineL') ? 1 : 0) + (this.lightOnline(p, 'engineR') ? 1 : 0) : 0;
       const lightSpeed = 1 + engines * LAST_LIGHT.engineSpeed;
       const lightDashDist = 1 + engines * LAST_LIGHT.engineDashDist;
-      const spd = p.stats.speed * lightSpeed * (1 + RAMP_SPEED * this.rampK(p))
+      const spd = this.moveSpeed(p) * lightSpeed * (1 + RAMP_SPEED * this.rampK(p))
         * drag * braced * choirSlow * (p.dashing > 0 ? 3.1 * p.stats.dashDist * lightDashDist : 1);
       const accel = p.dashing > 0 ? 1 : 14 * dt;
       p.vx += ((ax / len) * spd - p.vx) * Math.min(1, accel);
@@ -1793,15 +1909,7 @@ export class Game {
         }
       }
 
-      // damage modifiers: your own bond aura, minus your Rally penalty, plus
-      // whatever your crewmates are broadcasting
-      let dmgMult = Math.max(0.2, 1 - p.stats.allyPenalty);
-      if (p.stats.bond > 0) {
-        for (const q of alive) {
-          if (q !== p && dist2(p.x, p.y, q.x, q.y) < 220 * 220) { dmgMult += p.stats.bond; break; }
-        }
-      }
-      for (const q of alive) if (q !== p && q.stats.allyBuff > 0) dmgMult += q.stats.allyBuff;
+      const dmgMult = this.damageMultiplier(p, alive);
 
       // Shields only knit back together when you stop flying — hold station
       // for a few seconds, or dock at a Starbase.
@@ -1816,12 +1924,16 @@ export class Game {
       } else if (!holding) p.shieldT = 0;
 
       // Muster Beacon: hold station and an escort finds you
-      if (p.stats.idleWing && p.wing.length < MAX_WINGMEN && !frozen) {
+      if (p.stats.idleWing && hiredCount(p) < MAX_WINGMEN && !frozen) {
         const still = Math.hypot(p.vx, p.vy) < 24 && !inp.l && !inp.r && !inp.u && !inp.d;
         p.idleT = still ? (p.idleT || 0) + dt : 0;
         if (p.idleT >= 5) { p.idleT = 0; this.addWingman(p, { free: true }); }
       } else p.idleT = 0;
 
+      if (p.mecha) {
+        if (this.phase === PHASE.LEVEL_CLEAR) p.mecha.hold = null;
+        else stepRecall(this, p, dt);
+      }
       this.stepWingmen(p, dt, frozen);
 
       this.stepFighters(p, dt, frozen, dmgMult);
@@ -1829,18 +1941,19 @@ export class Game {
 
       p.fireT -= dt;
       const jammed = p.fx[STATUS.JAM] > 0;
+      if (p.mecha && !frozen) this.stepSuitGuns(p, dt, dmgMult, jammed || this.phase === PHASE.LEVEL_CLEAR, alive);
       if (inp.f && p.fireT <= 0 && !frozen && !jammed) {
         const beacon = this.beaconFor(p, alive);
         const beaconRate = beacon ? 1 + LAST_LIGHT.beaconRate : 1;
         if (p.stats.carrier) {
           // a carrier has no guns of its own — the trigger scrambles a fighter,
           // and an empty bay means you hold fire until one lands
-          p.fireT = 1 / (p.stats.fireRate * CARRIER_LAUNCH_RATE * beaconRate);
+          p.fireT = 1 / (this.fireRate(p) * CARRIER_LAUNCH_RATE * beaconRate);
           if (p.bay > 0) this.launchFighter(p);
           else p.fireT = 0.25;               // retry shortly rather than stall
           if (p.wing.length) this.wingShoot(p, dmgMult);
         } else {
-          p.fireT = 1 / (p.stats.fireRate * this.squadFire(p) * beaconRate);
+          p.fireT = 1 / (this.fireRate(p) * this.squadFire(p) * beaconRate);
           this.playerShoot(p, dmgMult);
           if (p.stats.lastLight) {
             this.addParadox(p, this.lightOnline(p, 'lens')
@@ -1852,10 +1965,11 @@ export class Game {
         if (beacon) this.addParadox(beacon, LAST_LIGHT.paradoxBeacon);
       }
       if (p.stats.lastLight) this.stepLightTurrets(p, dt, frozen, jammed, dmgMult);
+      if (p.stats.buzzsaws && !frozen) this.stepBuzzsaws(p, dmgMult);
       if (p.stats.drones > 0 && !jammed) {
         p.droneT -= dt;
         if (p.droneT <= 0 && !frozen) {
-          p.droneT = 1 / (p.stats.fireRate * 0.55);
+          p.droneT = 1 / (this.fireRate(p) * 0.55);
           for (let i = 0; i < p.stats.drones; i++) {
             const ang = this.formT * 1.8 + (i * TAU) / p.stats.drones;
             this.spawnPlayerBullet(p, p.x + Math.cos(ang) * 52, p.y + Math.sin(ang) * 52,
@@ -1873,10 +1987,36 @@ export class Game {
       const owner = this.players.get(h.owner);
       return owner && !owner.alive;
     });
-    if (!this.runOver && this.players.size > 0 && !shrineRescuePending &&
+    if (!this.runOver && this.players.size > 0 && !shrineRescuePending && !this.suitRescuePending() &&
         [...this.players.values()].every(p => p.out)) {
       this.phase = PHASE.GAME_OVER;
       this.finish(false);
+    }
+  }
+
+  // Each blade has its own contact timer per target, so an overlap never
+  // deals a full hit every simulation tick. Timers die with the target.
+  stepBuzzsaws(p, dmgMult) {
+    const count = p.stats.buzzsaws;
+    for (let i = 0; i < count; i++) {
+      const a = this.formT * SAW_SPEED + i * TAU / count;
+      const x = p.x + Math.cos(a) * HUD_MECHANICS.sawOrbit;
+      const y = p.y + Math.sin(a) * HUD_MECHANICS.sawOrbit;
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        const e = this.enemies[j];
+        if (!e || (e.state === 'entering' && e.t < 0)) continue;
+        if (dist2(x, y, e.x, e.y) > (e.r + HUD_MECHANICS.sawRadius) ** 2) continue;
+        const hits = e.sawHits ??= new Map();
+        const key = `${p.id}:${i}`;
+        if (hits.get(key) > this.formT) continue;
+        hits.set(key, this.formT + SAW_HIT_INTERVAL);
+        if (this.hurtEnemy(e, 2 * p.stats.damage * dmgMult, p, { x, y })) {
+          this.killEnemy(e, p);
+          const index = this.enemies.indexOf(e);
+          if (index >= 0) this.enemies.splice(index, 1);
+        }
+        this.emit('hit', { x, y, c: p.colorIdx });
+      }
     }
   }
 
@@ -2076,7 +2216,7 @@ export class Game {
   stepBarrier(p, dt) {
     if (!p.stats.barrier) return;
     const segs = arcPanels(p);
-    const max = arcPanelMax(p.stats.maxHp);
+    const max = arcPanelMax(p.stats.maxHp, p.stats.arcBonus);
     const wants = !!(p.input?.ab) && p.alive && !p.stats.noAbility &&
       p.fx[STATUS.JAM] <= 0;
     const anyUp = segs.some(sg => !sg.down && sg.hp > 0);
@@ -2133,7 +2273,7 @@ export class Game {
     if (i < 0) return false;
     const seg = p.arc[i];
     if (!arcUp(p, seg)) return false;
-    const max = arcPanelMax(p.stats.maxHp);
+    const max = arcPanelMax(p.stats.maxHp, p.stats.arcBonus);
     const reach = arcReach(seg.hp / max) + (b.r || 0);
     if (dx * dx + dy * dy > reach * reach) return false;
 
@@ -2157,7 +2297,7 @@ export class Game {
     if (ab.id !== 'requiem') return true;
     const mine = this.shrines.some(sh => sh.owner === p.id);
     if (!mine) return true;                    // placing one costs only the charge
-    return p.choir >= amalgamCost(this.level);
+    return p.choir >= totemCost(this.level);
   }
 
   useAbility(playerId) {
@@ -2167,6 +2307,7 @@ export class Game {
     if (this.phase !== PHASE.COMBAT && this.phase !== PHASE.LEVEL_INTRO) return false;
     const ab = abilityFor(p.shipId);
     if (!ab) return false;
+    if (ab.id === 'salvo' && (!p.wing.some(w => w.suit) || p.wing.some(w => w.laser))) return false;
     // a sustained shield is held, not spent — the input packet drives it
     if (ab.hold) return false;
     const free = this.abilityFree(p, ab);
@@ -2182,11 +2323,15 @@ export class Game {
     this.emit('ability', { a: ab.id, x: p.x, y: p.y, c: p.colorIdx });
 
     switch (ab.id) {
+      case 'salvo':
+        p.abT = 3;
+        for (const w of p.wing) if (w.suit) w.laser = 3;
+        break;
       case 'freeze': {
         // bosses shrug most of it off, but even they stall
         for (const e of this.enemies) {
           if (e.decoy) continue;
-          e.stunT = Math.max(e.stunT || 0, e.isBoss ? 2.5 : 5);
+          e.stunT = Math.max(e.stunT || 0, e.isBoss ? 3 : 6);
         }
         this.emit('freeze', { x: p.x, y: p.y });
         break;
@@ -2217,26 +2362,26 @@ export class Game {
         // actually use the reset instead of dying inside it.
         for (const q of this.players.values()) {
           if (q.out || !q.alive) continue;
-          const before = q.hp;
+          const before = hullCount(q);
           this.healPlayer(q, 0, true);
           q.invuln = Math.max(q.invuln, RANKS_INVULN * 60);
-          if (q.hp > before) this.emit('spawn', { x: q.x, y: q.y, c: q.colorIdx });
+          if (hullCount(q) > before) this.emit('spawn', { x: q.x, y: q.y, c: q.colorIdx });
           this.emit('weave', { x: q.x, y: q.y, c: q.colorIdx });
         }
         break;
       }
       case 'requiem': {
-        // A shrine stays valuable for its full life. Follow-up taps buy one
-        // kamikaze at the Reliquary rather than destroying that income source.
-        const shrine = this.shrines.find(sh => sh.owner === p.id);
-        if (shrine) {
-          p.choir -= amalgamCost(this.level);
-          this.spawnAmalgam({ owner: p.id, c: p.colorIdx, x: p.x, y: p.y, atOwner: true });
+        if (free) {
+          p.choir -= totemCost(this.level);
+          this.totems.push({
+            id: this.id(), owner: p.id, x: p.x, y: p.y,
+            t: TOTEM.life, pulse: TOTEM.pulse, hp: TOTEM.hp,
+          });
           break;
         }
         this.shrines.push({
           id: this.id(), owner: p.id, c: p.colorIdx,
-          x: p.x, y: p.y, t: SHRINE.life, took: 0,
+          x: p.x, y: p.y, t: SHRINE.life, next: SHRINE.interval,
         });
         this.emit('shrine', { x: p.x, y: p.y, c: p.colorIdx });
         break;
@@ -2254,7 +2399,7 @@ export class Game {
         // an escort gets one off the deck
         for (const q of this.players.values()) {
           if (q === p || q.out || !q.alive) continue;
-          if (q.wing.length < MAX_WINGMEN) this.addWingman(q, { free: true });
+          if (hiredCount(q) < MAX_WINGMEN) this.addWingman(q, { free: true });
         }
         this.emit('sortie', { x: p.x, y: p.y, c: p.colorIdx });
         break;
@@ -2277,7 +2422,7 @@ export class Game {
    * the same expendable-escort entity the Vanguard's fighters will use.
    */
   addWingman(p, { free = false } = {}) {
-    if (p.wing.length >= MAX_WINGMEN) return null;
+    if (hiredCount(p) >= MAX_WINGMEN) return null;
     // alternate sides, then step outward
     const taken = new Set(p.wing.map(w => w.slot));
     let slot = 0;
@@ -2294,10 +2439,23 @@ export class Game {
     return w;
   }
 
+  // Roll only on an actual impact. Forced cleanup (including the pilot's
+  // death) must always remove the escort.
+  evades(p, escort, chance) {
+    if (!p.stats.evasive || this.rng() >= chance) return false;
+    this.emit('deflect', { x: escort.x, y: escort.y });
+    return true;
+  }
+
+  hitWingman(p, w, at) {
+    if (!this.evades(p, w, 0.5)) this.killWingman(p, w, at);
+  }
+
   killWingman(p, w, at) {
     const i = p.wing.indexOf(w);
     if (i < 0) return;
     p.wing.splice(i, 1);
+    if (w.suit) w.suit.state = 'lost';
     this.ctr.wing++;
     this.emit('wingdown', { x: at?.x ?? w.x, y: at?.y ?? w.y, c: p.colorIdx });
     this.emit('boom', { x: w.x, y: w.y, c: p.colorIdx, big: 0 });
@@ -2308,19 +2466,50 @@ export class Game {
 
   stepWingmen(p, dt, frozen) {
     for (const w of p.wing) {
-      w.born += dt;
       if (w.invuln > 0) w.invuln -= dt;
+      if (w.suit) { flySuit(w, dt); continue; }
+      w.born += dt;
       const tx = clamp(p.x + w.off, 18, WORLD_W - 18);
       const ty = p.y + 10;
       // Normally a touch of lag, so they read as following rather than welded
       // on. But any time the pilot is moving faster than their own top speed —
       // the dash and the coast out of it — the formation goes rigid, so the
       // escort dodges *with* you instead of drifting through what you avoided.
-      const hot = p.dashing > 0 || Math.hypot(p.vx, p.vy) > p.stats.speed * 1.15;
+      const hot = p.dashing > 0 || Math.hypot(p.vx, p.vy) > this.moveSpeed(p) * 1.15;
       const k = hot ? 1 : Math.min(1, dt * 9);
       w.x += (tx - w.x) * k;
       w.y += (ty - w.y) * k;
       if (w.fireT > 0) w.fireT -= dt;
+    }
+  }
+
+  stepSuitGuns(p, dt, dmgMult, jammed, alive) {
+    const s = p.stats;
+    const damage = s.damage * dmgMult * s.wingDmg;
+    const cadence = 0.41 * this.fireRate(p) * (this.beaconFor(p, alive) ? 1 + LAST_LIGHT.beaconRate : 1);
+    for (const w of p.wing) {
+      if (!w.suit) continue;
+      // Carry fractional frames between shots without banking shots while jammed.
+      if (w.fireT > 0) w.fireT -= dt;
+      if (jammed) w.fireT = Math.max(0, w.fireT);
+      if (w.fireT <= 1e-9 && !jammed) {
+        w.fireT += 1 / cadence;
+        this.spawnPlayerBullet(p, w.x, w.y - w.r, 0, -s.bulletSpeed,
+          damage * Math.pow(SPLIT_TAX, s.splitStacks), s.bulletSize);
+      }
+      if (!w.laser) continue;
+      // Cross each quarter-second boundary once, including the final pulse.
+      const ticksLeft = Math.ceil(w.laser * 4 - 1e-8);
+      w.laser = Math.max(0, w.laser - dt);
+      if (w.laser < 1e-9) w.laser = 0;
+      const ticks = ticksLeft - Math.ceil(w.laser * 4 - 1e-8);
+      for (let tick = 0; tick < ticks; tick++) {
+        for (const e of [...this.enemies]) {
+          if (e.y > w.y || Math.abs(e.x - w.x) > e.r + 9 ||
+              (e.state === 'entering' && e.t < 0) || !this.enemies.includes(e)) continue;
+          if (this.hurtEnemy(e, damage * 2.5, p, e)) this.removeBulletKill(e, p);
+        }
+      }
     }
   }
 
@@ -2391,7 +2580,7 @@ export class Game {
 
         f.fireT -= dt;
         if (f.fireT <= 0 && !jammed) {
-          f.fireT = 1 / (p.stats.fireRate * FIGHTER_RATE);
+          f.fireT = 1 / (this.fireRate(p) * FIGHTER_RATE);
           this.fighterShoot(p, f, dmgMult);
         }
       } else {
@@ -2419,11 +2608,12 @@ export class Game {
     const perShot = Math.pow(SPLIT_TAX, s.splitStacks || 0);
     for (let i = 0; i < n; i++) {
       const off = (i - (n - 1) / 2) * spread;
-      let dmg = s.damage * dmgMult * perShot * FIGHTER_DMG * s.fighterDmg;
+      const base = s.damage * dmgMult * perShot * FIGHTER_DMG * s.fighterDmg;
+      let dmg = base;
       if (s.crit > 0 && this.rng() < s.crit) dmg *= 3;
       else if (s.crit2 > 0 && this.rng() < s.crit2) dmg *= 2;
       this.spawnPlayerBullet(p, f.x + (i - (n - 1) / 2) * 7, f.y - 14,
-        Math.sin(off) * s.bulletSpeed, -Math.cos(off) * s.bulletSpeed, dmg, s.bulletSize * FIGHTER.calibre);
+        Math.sin(off) * s.bulletSpeed, -Math.cos(off) * s.bulletSpeed, dmg, s.bulletSize * FIGHTER.calibre, base);
     }
     // the carrier never fires itself, so a Tail Gun would be a dead pick
     // unless the fighters carry it too
@@ -2438,6 +2628,7 @@ export class Game {
     const s = p.stats;
     const perShot = Math.pow(SPLIT_TAX, s.splitStacks || 0);
     for (const w of p.wing) {
+      if (w.suit) continue;
       this.spawnPlayerBullet(p, w.x, w.y - 16, 0, -s.bulletSpeed,
         s.damage * dmgMult * perShot * 0.6 * s.wingDmg, s.bulletSize * 0.85);
     }
@@ -2503,7 +2694,8 @@ export class Game {
     const perShot = Math.pow(SPLIT_TAX, s.splitStacks || 0);   // Split Barrel taxes each barrel
     for (let i = 0; i < n; i++) {
       const off = (i - (n - 1) / 2) * spread;
-      let dmg = s.damage * dmgMult * perShot * (lens ? LAST_LIGHT.lensDamage : 1);
+      const base = s.damage * dmgMult * perShot * (lens ? LAST_LIGHT.lensDamage : 1);
+      let dmg = base;
       if (s.crit > 0 && this.rng() < s.crit) dmg *= 3;
       else if (s.crit2 > 0 && this.rng() < s.crit2) dmg *= 2;
       // The Boys have no single muzzle — pick whichever lad happens to fire
@@ -2517,7 +2709,7 @@ export class Game {
       const speed = s.bulletSpeed * (lens ? LAST_LIGHT.lensSpeed : 1);
       const b = this.spawnPlayerBullet(p, mx, my,
         Math.sin(off) * speed, -Math.cos(off) * speed, dmg,
-        s.bulletSize * (lens ? LAST_LIGHT.lensSize : 1));
+        s.bulletSize * (lens ? LAST_LIGHT.lensSize : 1), base);
       if (lens) b.pierce++;
     }
     if (s.rearGun) {
@@ -2527,7 +2719,7 @@ export class Game {
     this.emit('shoot', { x: p.x, y: p.y - 18, c: p.colorIdx });
   }
 
-  spawnPlayerBullet(p, x, y, vx, vy, dmg, size) {
+  spawnPlayerBullet(p, x, y, vx, vy, dmg, size, baseDamage = dmg) {
     const sz = size || 1;
     const b = {
       id: this.id(), x, y, vx, vy, dmg,
@@ -2538,11 +2730,51 @@ export class Game {
       // turns a round without changing how fast it is going.
       sz, spd: Math.hypot(vx, vy), flown: 0,
     };
+    if (p.stats.warheads) b.splash = p.stats.warheads / 10;
+    if (p.stats.fragments) {
+      b.fragments = p.stats.fragments;
+      b.fragmentDamage = baseDamage * 0.15;
+    }
     // A rail round is worth more the further it has travelled, so it has to
     // remember where it started. Only the Lancer pays for the extra fields.
     if (p.stats.marksman) { b.rail = 1; b.sx = x; b.sy = y; }
     this.pbullets.push(b);
     return b;
+  }
+
+  launchMissile(p, target) {
+    const angle = Math.atan2(target.y - p.y, target.x - p.x);
+    // Snapshot the pilot's current damage, independent of the triggering
+    // hit's crit, rail multiplier, or escort damage. Splash is 1/4 of direct.
+    this.pbullets.push({
+      id: this.id(), owner: p.id, c: p.colorIdx, x: p.x, y: p.y,
+      vx: Math.cos(angle) * MISSILE_SPEED, vy: Math.sin(angle) * MISSILE_SPEED,
+      r: 6, life: 3, missile: true, targetId: target.id, homing: 2,
+      dmg: 2 * p.stats.damage * this.damageMultiplier(p), splash: 0.25,
+      pierce: 0, chain: 0,
+    });
+  }
+
+  // A narrow forward fan can reach the next row. Construct these directly so
+  // fragments never acquire the parent's gun, rail or on-impact upgrades.
+  splitBullet(b, target) {
+    const heading = Math.atan2(b.vy, b.vx);
+    const spacing = Math.min(Math.PI / 4, Math.PI / b.fragments);
+    for (let i = 0; i < b.fragments; i++) {
+      const angle = heading + (i - (b.fragments - 1) / 2) * spacing;
+      this.pbullets.push({
+        id: this.id(), owner: b.owner, c: b.c, x: b.x, y: b.y,
+        vx: Math.cos(angle) * FRAGMENT_SPEED, vy: Math.sin(angle) * FRAGMENT_SPEED,
+        r: 3, life: 0.65, dmg: b.fragmentDamage, fragment: true, sourceId: target.id,
+        pierce: 0, homing: 0, chain: 0,
+      });
+    }
+  }
+
+  removeBulletKill(e, owner) {
+    this.killEnemy(e, owner);
+    const index = this.enemies.indexOf(e);
+    if (index >= 0) this.enemies.splice(index, 1);
   }
 
   /** What a Lancer round is worth right now — range flown plus the pilot's run. */
@@ -2611,7 +2843,7 @@ export class Game {
         const dx = r.tx - p.x, dy = r.ty - p.y;
         p.x = r.tx; p.y = r.ty;
         p.riftT = RIFT.reuse;
-        for (const w of p.wing) { w.x += dx; w.y += dy; }
+        for (const w of p.wing) if (!w.suit) { w.x += dx; w.y += dy; }
         this.emit('rifttrip', { x: r.tx, y: r.ty, c: p.colorIdx });
       }
     }
@@ -2672,9 +2904,9 @@ export class Game {
   // --- the Reliquary ------------------------------------------------------
 
   /** A downed pilot's wreck, drifting down the field for someone to reach. */
-  dropHull(p, paid = true) {
+  dropHull(p, paid = true, rescue = false) {
     this.hulls.push({
-      id: this.id(), owner: p.id, c: p.colorIdx,
+      id: this.id(), owner: p.id, c: p.colorIdx, rescue,
       x: p.x, y: p.y, t: CHOIR.hullLife, paid,
     });
     this.emit('hulldrop', { x: p.x, y: p.y, c: p.colorIdx });
@@ -2685,8 +2917,9 @@ export class Game {
     const owner = this.players.get(h.owner);
     if (!owner || owner.alive) return false;
     owner.alive = true; owner.out = false;
-    owner.hp = 1; owner.respawn = 0; owner.invuln = 120;
+    owner.hp = 1; owner.respawn = 0; owner.invuln = 120 + this.reviveGrace;
     owner.lightHalfRespawn = false;
+    if (owner.mecha && owner.mecha.pilot.state === 'lost') occupy(owner);
     this.coreOnlyLastLight(owner);
     owner.x = h.x; owner.y = h.y;
     // Only refund a life that was actually spent. A pilot grounded with an
@@ -2710,7 +2943,7 @@ export class Game {
     // A full Choir can be consumed to rebuild one Requiem charge. This hold
     // owns the channel while it is active, so it cannot also raise a golem.
     const chargingRequiem = p.alive && p.requiemHeld && !p.requiemUsed &&
-      !p.requiemCompleted && p.choir >= cap && p.charges < MAX_CHARGES;
+      !p.requiemCompleted && p.choir >= cap && p.charges < p.stats.maxCharges;
     if (chargingRequiem) {
       p.choirChannel = 2;
       p.stillT = 0;
@@ -2769,10 +3002,37 @@ export class Game {
   /** A golem is phased while its pilot is, exactly as an escort is. */
   golemImmune(p, gm) { return gm.invuln > 0 || p.invuln > 0 || p.ghost > 0 || p.fieldT > 0; }
 
+  suitRescuePending() { return this.hulls.some(h => h.rescue); }
+
   /** Age the wrecks on the field, and let a Reliquary haul someone out of one. */
   stepHulls(dt) {
     for (let i = this.hulls.length - 1; i >= 0; i--) {
       const h = this.hulls[i];
+      if (h.rescue) {
+        const p = this.players.get(h.owner);
+        if (!p || p.alive) { this.hulls.splice(i, 1); continue; }
+        let nearest = null, distance = Infinity;
+        for (const w of p.wing) {
+          w.invuln = Math.max(0, w.invuln - dt);
+          const d = Math.hypot(h.x - w.x, h.y - w.y);
+          if (d < distance) { nearest = w; distance = d; }
+        }
+        if (nearest) {
+          const step = 360 * dt;
+          if (distance > step + nearest.r) {
+            nearest.x += (h.x - nearest.x) * step / distance;
+            nearest.y += (h.y - nearest.y) * step / distance;
+          } else {
+            occupy(p, nearest);
+            this.reviveHull(h);
+            this.hulls.splice(i, 1);
+          }
+          continue;
+        }
+        // The last rescuer was shot down. Fall back to normal respawn.
+        h.rescue = false;
+        h.paid = this.spendRespawnLife(p);
+      }
       h.y += CHOIR.hullDrift * dt;
       h.t -= dt;
       if (h.t <= 0 || h.y > WORLD_H + 30) {
@@ -2786,16 +3046,19 @@ export class Game {
       if (!owner || owner.alive) { this.hulls.splice(i, 1); continue; }
 
       const cost = reviveCost(this.level);
-      let raised = false;
+      // Prefer a pilot who can pay. Otherwise a shrine may claim the wreck,
+      // or it can follow an underfunded pilot until they collect enough cores.
+      let pilot = null, pilotD2 = Infinity;
       for (const p of this.alivePlayers()) {
-        if (!p.stats.reliquary || p.choir < cost) continue;
-        if (dist2(p.x, p.y, h.x, h.y) > 30 * 30) continue;
-        p.choir -= cost;
-        raised = this.reviveHull(h);
-        if (raised) this.hulls.splice(i, 1);
-        break;
+        if (!p.stats.reliquary) continue;
+        const d2 = dist2(p.x, p.y, h.x, h.y);
+        if (d2 > (34 * p.stats.magnet + 120) ** 2) continue;
+        const funded = p.choir >= cost;
+        if (!pilot || (funded && pilot.choir < cost) ||
+            (funded === (pilot.choir >= cost) && d2 < pilotD2)) {
+          pilot = p; pilotD2 = d2;
+        }
       }
-      if (raised) continue;
 
       // A standing shrine is a second rescue route for boss arenas where
       // there may be no rank-and-file cores to fund a hands-on exhumation.
@@ -2808,6 +3071,17 @@ export class Game {
         sh.r = Math.round(reach);
         const d2 = dist2(h.x, h.y, sh.x, sh.y);
         if (d2 <= reach * reach && d2 < shrineD2) { shrine = sh; shrineD2 = d2; }
+      }
+      if (pilot && (pilot.choir >= cost || !shrine)) {
+        const d = Math.sqrt(pilotD2) || 1;
+        const pull = Math.min(d, 260 * dt * pilot.stats.magnet);
+        h.x += (pilot.x - h.x) * pull / d;
+        h.y += (pilot.y - h.y) * pull / d;
+        if (d - pull <= 34 * pilot.stats.magnet + 14 && pilot.choir >= cost && this.reviveHull(h)) {
+          pilot.choir -= cost;
+          this.hulls.splice(i, 1);
+        }
+        continue;
       }
       if (!shrine) continue;
 
@@ -2826,17 +3100,42 @@ export class Game {
     }
   }
 
-  /**
-   * The shrine. It drags every core on the field into itself, banks them for
-   * the crew, and pays the crew back in bodies for every few it swallows. Its
-   * wreck rescue is handled by stepHulls so each wreck chooses one nearest
-   * shrine instead of being pulled several ways at once.
-   */
+  stepTotems(dt) {
+    for (let i = this.totems.length - 1; i >= 0; i--) {
+      const t = this.totems[i];
+      t.pulse -= Math.min(dt, t.t);
+      t.t -= dt;
+      while (t.pulse <= 1e-9) {
+        t.pulse += TOTEM.pulse;
+        for (const p of this.alivePlayers()) {
+          if (dist2(p.x, p.y, t.x, t.y) <= TOTEM.reach ** 2) this.healPlayer(p, 1);
+        }
+        this.emit('totempulse', { x: t.x, y: t.y });
+      }
+      if (t.t <= 1e-9) this.totems.splice(i, 1);
+    }
+  }
+
+  damageTotem(i, amount) {
+    const t = this.totems[i];
+    t.hp -= amount;
+    if (t.hp <= 0) {
+      this.emit('totemdown', { x: t.x, y: t.y });
+      this.totems.splice(i, 1);
+    }
+  }
+
+  /** Salvage goes to the bank. Amalgams launch on a separate clock. */
   stepShrines(dt) {
     for (let i = this.shrines.length - 1; i >= 0; i--) {
       const sh = this.shrines[i];
+      sh.next = (sh.next ?? SHRINE.interval) - Math.min(dt, sh.t);
+      while (sh.next <= 1e-9) {
+        sh.next += SHRINE.interval;
+        this.spawnAmalgam(sh);
+      }
       sh.t -= dt;
-      if (sh.t <= 0) {
+      if (sh.t <= 1e-9) {
         this.emit('shrineoff', { x: sh.x, y: sh.y, c: sh.c });
         this.shrines.splice(i, 1);
         continue;
@@ -2861,21 +3160,14 @@ export class Game {
         const base = Math.round(k.v * this.coreMult);
         const gained = this.awardCores(base, owner);
         this.ctr.cores += this.coopetition ? gained : base;
-        sh.took += 1;                    // one core, whatever it was worth
         this.pickups.splice(j, 1);
         this.emit('pickup', { x: sh.x, y: sh.y, k: 'core' });
-
-        while (sh.took >= SHRINE.perAmalgam) {
-          sh.took -= SHRINE.perAmalgam;
-          this.spawnAmalgam(sh);
-        }
       }
     }
   }
 
-  /** A body the shrine has paid for, thrown at whatever is nearest. */
   spawnAmalgam(sh) {
-    const spread = sh.atOwner ? 0 : (this.rng() - 0.5) * 40;
+    const spread = (this.rng() - 0.5) * 40;
     this.amalgams.push({
       id: this.id(), owner: sh.owner, c: sh.c,
       x: sh.x + spread, y: sh.y - 10,
@@ -2931,6 +3223,8 @@ export class Game {
 
   hurtPlayer(p, amount) {
     if (!p.alive || p.invuln > 0 || p.ghost > 0) return;
+    // Don't set invuln here. That timer would also protect the wingmen.
+    if (p.stats.projector && p.wing.length) return;
     if (p.shield > 0) {
       p.shield--; p.shieldT = 0; p.invuln = 40;
       this.emit('shieldhit', { x: p.x, y: p.y, c: p.colorIdx });
@@ -2956,7 +3250,11 @@ export class Game {
         } else p.ll.coreHp--;
       }
       this.syncLastLight(p);
-    } else p.hp -= amount;
+    } else {
+      const absorbed = p.mecha?.armor && amount > 0 ? 1 : 0;
+      if (absorbed) p.mecha.armor--;
+      p.hp -= amount - absorbed;
+    }
     p.rampT = 0;                       // one hit and Redshift is back to zero
     this.breakStreak(p, 'hit');        // and so is a marksman's run
     // Losing a lad takes the wind out of the rest of them. A shield eats the
@@ -2971,32 +3269,37 @@ export class Game {
     this.emit('hurt', { x: p.x, y: p.y, c: p.colorIdx });
     if (p.hp <= 0) {
       p.alive = false;
+      p.frenzyStacks.length = p.hymnStacks.length = 0;
       p.hp = 0;
       if (p.ll) { p.ll.jumpHeld = false; p.ll.jumpT = 0; }
       this.emit('boom', { x: p.x, y: p.y, c: p.colorIdx, big: 1 });
-      // the escort goes down with its pilot
-      while (p.wing.length) this.killWingman(p, p.wing[0]);
-      // With a Reliquary in the crew a downed pilot always leaves a hull —
-      // whether or not she is alive to reach it right now, and whether or not
-      // there was a life left to spend. Gating it on her being up meant the one
-      // moment a rescue matters most, with her respawning too, was the one
-      // moment there was nothing to rescue.
-      //
-      // The hull remembers whether a life was actually spent on it, because a
-      // pilot grounded for want of one is not owed a refund — but hauling them
-      // back out is still on the table, and that is the best thing she does.
-      const reaper = [...this.players.values()].some(q => q.stats.reliquary);
-      const extra = reaper ? CHOIR.respawnBonus : 0;
-      const lifeCost = this.lives > 0
-        ? Math.min(this.lives, p.stats.lastLight ? 2 : 1) : 0;
-      const paid = lifeCost > 0;
-      if (paid) {
-        p.lightHalfRespawn = !!(p.stats.lastLight && lifeCost === 1);
-        this.lives -= lifeCost; this.ctr.lives += lifeCost;
-        p.respawn = 3 * this.respawnScale + extra;
-      } else { p.lightHalfRespawn = false; this.ctr.lives++; p.out = true; }
-      if (reaper) this.dropHull(p, lifeCost || false);
+      for (const w of [...p.wing]) if (!w.suit) this.killWingman(p, w);
+      if (p.mecha) {
+        p.mecha.pilot.state = 'lost';
+        p.mecha.hold = null;
+        if (p.wing.length) {
+          p.out = true;
+          p.invuln = 0;
+          for (const w of p.wing) w.laser = 0;
+          this.dropHull(p, false, true);
+          return;
+        }
+      }
+      const paid = this.spendRespawnLife(p);
+      if (p.mecha || [...this.players.values()].some(q => q.stats.reliquary)) this.dropHull(p, paid);
     }
+  }
+
+  spendRespawnLife(p) {
+    const cost = this.lives > 0 ? Math.min(this.lives, p.stats.lastLight ? 2 : 1) : 0;
+    p.out = !cost;
+    p.lightHalfRespawn = !!(p.stats.lastLight && cost === 1);
+    this.ctr.lives += cost || 1;
+    if (!cost) return false;
+    this.lives -= cost;
+    const reaper = [...this.players.values()].some(q => q.stats.reliquary);
+    p.respawn = 3 + (reaper ? CHOIR.respawnBonus : 0);
+    return cost;
   }
 
   applyStatus(p, status) {
@@ -3058,7 +3361,7 @@ export class Game {
       // --- status effects on the enemy -----------------------------------
       if (e.burnT > 0) {
         e.burnT -= dt;
-        e.hp -= e.burnD * dt;
+        e.hp -= e.burnD * dt * (e.concussionT > 0 ? 1.2 : 1);
         if (e.hp <= 0) {
           this.killEnemy(e, this.players.get(e.burnBy));
           this.enemies.splice(i, 1);
@@ -3066,6 +3369,7 @@ export class Game {
         }
       }
       if (e.slowT > 0) e.slowT -= dt;
+      if (e.concussionT > 0) e.concussionT -= dt;
       if (e.stunT > 0) {
         e.stunT -= dt;
         e.t += dt;                   // keep its clock moving so it resumes cleanly
@@ -3295,14 +3599,21 @@ export class Game {
         this.spawnEnemyBullet(b.x, b.y, off + (i * TAU) / b.frag, 190 + this.rng() * 90);
       }
     }
-    for (const p of this.alivePlayers()) {
+    for (let i = this.totems.length - 1; i >= 0; i--) {
+      const t = this.totems[i];
+      if (dist2(t.x, t.y, b.x, b.y) < r2) this.damageTotem(i, 2);
+    }
+    for (const p of this.players.values()) {
+      if (!p.alive && !p.wing.length) continue;
+      // Resolve protection at impact, before this blast can take the last wing.
+      const projected = p.stats.projector && p.wing.length > 0;
       // escorts caught in the blast go up with everything else — unless the
       // pilot dashed the whole formation clear in time
       for (const w of [...p.wing]) {
         if (this.wingImmune(p, w)) continue;
-        if (dist2(w.x, w.y, b.x, b.y) < r2) this.killWingman(p, w, b);
+        if (dist2(w.x, w.y, b.x, b.y) < r2) this.hitWingman(p, w, b);
       }
-      if (p.ghost > 0 || p.invuln > 0) continue;
+      if (projected || p.ghost > 0 || p.invuln > 0) continue;
       if (this.playerHit(p, b.x, b.y, b.blast)) this.hurtPlayer(p, 2);
     }
   }
@@ -3314,11 +3625,15 @@ export class Game {
       if (b.homing > 0) {
         let best = null, bd = Infinity;
         for (const e of this.enemies) {
-          if (e.y > b.y + 40) continue;
+          if (b.missile) {
+            if (e.hp <= 0 || e.decoy || (e.state === 'entering' && e.t < 0)) continue;
+            if (e.id === b.targetId) { best = e; break; }
+          } else if (e.y > b.y + 40) continue;
           const d = dist2(b.x, b.y, e.x, e.y);
           if (d < bd) { bd = d; best = e; }
         }
         if (best) {
+          if (b.missile) b.targetId = best.id;
           const sp = Math.hypot(b.vx, b.vy);
           const ta = Math.atan2(best.y - b.y, best.x - b.x);
           const ca = Math.atan2(b.vy, b.vx);
@@ -3351,8 +3666,45 @@ export class Game {
       }
     }
 
+    const pilots = this.alivePlayers();
+    const snares = pilots.filter(p => p.snareT > 0);
+    const taunts = pilots.filter(p => p.stats.megaphone);
     for (let i = this.ebullets.length - 1; i >= 0; i--) {
       const b = this.ebullets[i];
+      // Overlapping fields count only once. Exposure pauses outside the field.
+      if (snares.some(p => dist2(b.x, b.y, p.x, p.y) <= SNARE.r ** 2)) {
+        if (!b.snared) {
+          b.snared = 1;
+          b.fullRadius = b.r;
+          b.exposure = 0;
+          b.vx *= SNARE.slow; b.vy *= SNARE.slow;
+          if (b.orb) b.orb.spd *= SNARE.slow;
+          b.life += 3;
+          this.emit('snared', { x: b.x, y: b.y });
+        }
+        b.exposure += dt;
+        if (b.exposure >= SNARE.dissolve - 1e-9) {
+          this.ebullets.splice(i, 1);
+          continue;
+        }
+        b.r = b.fullRadius * (1 - b.exposure / SNARE.dissolve);
+      }
+
+      // Pull toward the closest megaphone facing this round. Move the
+      // associated warning mark or orbit too, keeping its trajectory valid.
+      let lure = null, nearest = Infinity;
+      for (const p of taunts) {
+        if (b.y >= p.y) continue;
+        const d2 = dist2(b.x, b.y, p.x, p.y);
+        if (d2 < nearest) { lure = p; nearest = d2; }
+      }
+      if (lure) {
+        const pull = Math.min(1, 115 * dt * (b.snared ? SNARE.slow : 1) / Math.sqrt(nearest));
+        const dx = (lure.x - b.x) * pull, dy = (lure.y - b.y) * pull;
+        b.x += dx; b.y += dy;
+        if (b.tx !== undefined) { b.tx += dx; b.ty += dy; }
+        if (b.orb) { b.orb.cx += dx; b.orb.cy += dy; }
+      }
 
       if (b.k === BULLET_KIND.HEAVY && b.tx !== undefined) {
         const dx = b.tx - b.x, dy = b.ty - b.y;
@@ -3444,22 +3796,6 @@ export class Game {
           continue;
         }
       }
-      // The Snare. A round that crosses the field is dragged to a crawl and
-      // stays that way — the field answers a *pattern*, not a shot, which is
-      // the one thing nothing else in the fleet does. Friendly fire is not
-      // touched: only this loop runs, and it is the enemy's.
-      if (!b.snared) {
-        for (const p of this.players.values()) {
-          if (p.snareT <= 0 || !p.alive) continue;
-          if (dist2(b.x, b.y, p.x, p.y) > SNARE.r * SNARE.r) continue;
-          b.vx *= SNARE.slow; b.vy *= SNARE.slow;
-          b.snared = 1;
-          b.life += 3;              // so a crawling round is not simply deleted
-          this.emit('snared', { x: b.x, y: b.y });
-          break;
-        }
-      }
-
       b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
       if (b.y < -50 || b.y > WORLD_H + 50 || b.x < -50 || b.x > WORLD_W + 50 || b.life <= 0) {
         this.ebullets.splice(i, 1);
@@ -3531,10 +3867,15 @@ export class Game {
 
   killEnemy(e, byPlayer) {
     bumpMoxie(byPlayer, SQUAD.moxieKill);
+    if (byPlayer?.alive && byPlayer.stats.frenzy && !e.decoy) {
+      const stacks = byPlayer.frenzyStacks;
+      if (stacks.length === 3) stacks.shift();
+      stacks.push(3);
+    }
 
     // Reaper's Due — the occasional kill patches you back up
     if (byPlayer?.stats?.lifesteal > 0 && byPlayer.alive &&
-        (byPlayer.hp < byPlayer.stats.maxHp || byPlayer.ll?.lost.length) && this.rng() < byPlayer.stats.lifesteal) {
+        (hullCount(byPlayer) < byPlayer.stats.maxHp || byPlayer.ll?.lost.length) && this.rng() < byPlayer.stats.lifesteal) {
       this.healPlayer(byPlayer, 1);
       this.emit('spawn', { x: byPlayer.x, y: byPlayer.y, c: byPlayer.colorIdx });
     }
@@ -3568,7 +3909,7 @@ export class Game {
     // free the prisoner: their killer takes them on, or any crewmate with room
     if (e.captive) {
       const host = [byPlayer, ...this.alivePlayers()]
-        .find(p => p && p.alive && !p.out && p.wing.length < MAX_WINGMEN);
+        .find(p => p && p.alive && !p.out && hiredCount(p) < MAX_WINGMEN);
       if (host) {
         this.addWingman(host, { free: true });
         this.emit('rescue', { x: e.x, y: e.y, c: host.colorIdx });
@@ -3632,6 +3973,9 @@ export class Game {
   }
 
   hurtEnemy(e, raw, owner, at) {
+    // The collision caller still credits the kill to the shooter. Discard the
+    // pilot's damage riders here, including Pyre, Hymn and Weaver threads.
+    if (at?.fragment) owner = null;
     if (e.decoy) {           // a decoy pops on any hit and gives nothing
       e.hp = 0;
       return true;
@@ -3648,7 +3992,8 @@ export class Game {
     if (amp > 1 && !(e.flash > 0)) {
       this.emit('pyre', { x: at?.x ?? e.x, y: at?.y ?? e.y, c: owner.colorIdx });
     }
-    const dealt = raw * amp * scale;
+    const dealt = raw * amp * scale * (e.concussionT > 0 ? 1.2 : 1);
+    if (dealt > 0 && owner?.alive && owner.stats.hymn) owner.hymnStacks.push(1);
     e.hp -= dealt;
     e.flash = 0.12;
 
@@ -3656,7 +4001,7 @@ export class Game {
     // anybody's damage to a threaded target bleeds along the web. `bleeding`
     // guards the recursion — a strand must never pay itself back.
     if (owner?.stats?.loom && !this.bleeding) this.spinThread(owner, e);
-    if (!this.bleeding && dealt > 0) this.bleedWeb(e, dealt, owner, at);
+    if (!at?.fragment && !this.bleeding && dealt > 0) this.bleedWeb(e, dealt, owner, at);
 
     // The Emperor doesn't die the first time. Emptying the bar tips it into
     // its ascendant stage instead — a second, harder fight on the same hull.
@@ -3679,9 +4024,11 @@ export class Game {
     return e.hp <= 0;
   }
 
-  /** Burn, stun and slow riders that a pilot's rounds may carry. */
+  /** Effects triggered by a successful hit. */
   applyOnHit(e, owner, at) {
     const s = owner.stats;
+    if (s.missilePods && owner.alive && !at?.missile && !this.bleeding &&
+        this.rng() < s.missilePods / 10) this.launchMissile(owner, e);
     if (s.burn > 0) {
       e.burnD = s.burn * s.damage;
       e.burnT = 3;
@@ -3689,7 +4036,7 @@ export class Game {
     }
     // bosses shrug off stuns — nothing should be able to lock one down
     if (s.stun > 0 && !e.isBoss && !(e.stunT > 0) && this.rng() < s.stun) {
-      e.stunT = 0.7;
+      e.stunT = e.concussionT = 0.7;
       this.emit('stun', { x: at?.x ?? e.x, y: at?.y ?? e.y });
     }
     if (s.slow > 0) e.slowT = 1.6;
@@ -3702,18 +4049,37 @@ export class Game {
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies[j];
         if (e.state === 'entering' && e.t < 0) continue;
+        if (b.fragment && b.sourceId === e.id) continue;
         const rr = e.r + b.r;
         if (dist2(b.x, b.y, e.x, e.y) > rr * rr) continue;
 
         const owner = this.players.get(b.owner);
-        const dead = this.hurtEnemy(e, b.dmg * this.railMult(b, owner), owner, b);
-        this.emit('hit', { x: b.x, y: b.y, c: b.c });
+        const damage = b.dmg * this.railMult(b, owner);
+        const trigger = (b.splash || b.fragments) && !e.decoy &&
+          !b.triggered?.has(e.id) && this.damageScale(e) > 0;
+        // Snapshot before dealing damage. A Splitter can spawn children and
+        // a web or boss death can remove other targets during this hit.
+        const radius = b.missile ? MISSILE_RADIUS : WARHEAD_RADIUS;
+        const nearby = trigger && b.splash ? this.enemies.filter(other => other !== e &&
+          !(other.state === 'entering' && other.t < 0) &&
+          dist2(other.x, other.y, b.x, b.y) <= radius ** 2) : null;
+        const dead = this.hurtEnemy(e, damage, owner, b);
+        this.emit('hit', { x: b.x, y: b.y, c: b.c, blast: nearby ? radius : undefined });
         // the round landed, so the run grows — a piercing shot only counts once
         if (b.rail && !b.counted && owner) {
           b.counted = 1;
           owner.streak = Math.min(RAIL_CAP, (owner.streak || 0) + 1);
         }
-        if (dead) { this.killEnemy(e, owner); this.enemies.splice(j, 1); }
+        if (dead) this.removeBulletKill(e, owner);
+        if (trigger) {
+          // A piercing round can overlap the same hull for several frames.
+          if (b.pierce > 0) (b.triggered ??= new Set()).add(e.id);
+          for (const other of nearby || []) {
+            if (!this.enemies.includes(other)) continue;
+            if (this.hurtEnemy(other, damage * b.splash, owner, b.missile ? b : other)) this.removeBulletKill(other, owner);
+          }
+          if (b.fragments) this.splitBullet(b, e);
+        }
 
         // Arc Conduit: a fraction of hits jump onward to further targets
         if (b.chain > 0 && this.rng() < b.chain) {
@@ -3753,6 +4119,15 @@ export class Game {
       if (blocked) { this.ebullets.splice(i, 1); continue; }
 
       const shell = b.k === BULLET_KIND.HEAVY && b.tx !== undefined;
+      for (let j = this.totems.length - 1; j >= 0; j--) {
+        const t = this.totems[j];
+        if (dist2(t.x, t.y, b.x, b.y) > (TOTEM.r + b.r) ** 2) continue;
+        if (shell) this.detonateShell(b);
+        else this.damageTotem(j, b.k === BULLET_KIND.HEAVY ? 2 : 1);
+        consumed = true;
+        break;
+      }
+      if (consumed) { this.ebullets.splice(i, 1); continue; }
 
       // Seraph craft are the cargo carried by each Last Light wing. Losing one
       // closes that flight deck while a replacement is fabricated.
@@ -3796,7 +4171,7 @@ export class Game {
           dist2(b.x, b.y, x.x, x.y) < (b.r + 15) * (b.r + 15));
         if (!gm) continue;
         if (shell) this.detonateShell(b);
-        else {
+        else if (!this.evades(p, gm, 0.3)) {
           gm.hp -= b.k === BULLET_KIND.HEAVY ? 2 : 1;
           if (gm.hp <= 0) {
             p.golems.splice(p.golems.indexOf(gm), 1);
@@ -3810,13 +4185,13 @@ export class Game {
 
       // escorts are hit first — that's what you paid them for. Phased ones are
       // transparent, so the shot carries on to the pilot behind them.
-      for (const p of this.alivePlayers()) {
+      for (const p of this.players.values()) {
         const w = p.wing.find(x => !this.wingImmune(p, x) &&
           dist2(b.x, b.y, x.x, x.y) < (b.r + x.r) * (b.r + x.r));
         if (!w) continue;
         if (shell) this.detonateShell(b);          // a shell going off takes the whole area
         else if (b.k === BULLET_KIND.HEX) this.applyStatus(p, b.status || STATUS.JAM);
-        else this.killWingman(p, w, b);
+        else this.hitWingman(p, w, b);
         consumed = true;
         break;
       }
@@ -3841,11 +4216,16 @@ export class Game {
     for (let j = this.enemies.length - 1; j >= 0; j--) {
       const e = this.enemies[j];
       let done = false;
-      for (const p of this.alivePlayers()) {
-        const w = p.wing.find(x => !this.wingImmune(p, x) &&
-          dist2(e.x, e.y, x.x, x.y) < (e.r + x.r) * (e.r + x.r));
+      for (const p of this.players.values()) {
+        const w = p.wing.find(x => {
+          const touching = dist2(e.x, e.y, x.x, x.y) < (e.r + x.r) ** 2;
+          if (!touching) e.evadedWings?.delete(x.id);
+          return touching && !this.wingImmune(p, x) && !e.evadedWings?.has(x.id);
+        });
         if (!w) continue;
-        this.killWingman(p, w, e);
+        this.hitWingman(p, w, e);
+        // One evasion roll per collision, even for a slow fly-through.
+        if (p.wing.includes(w)) (e.evadedWings ??= new Set()).add(w.id);
         if (!e.isBoss && e.state !== 'orbit' && !e.praetorian) {
           if (this.hurtEnemy(e, 2, null, e)) { this.killEnemy(e, null); this.enemies.splice(j, 1); }
         }
@@ -4002,7 +4382,8 @@ export class Game {
       ps: [...this.players.values()].map(p => ({
         i: p.id, n: p.name, c: p.colorIdx, s: p.shipId,
         x: Math.round(p.x), y: Math.round(p.y),
-        h: p.hp, m: p.stats.maxHp, sh: p.shield, shm: p.stats.shieldMax,
+        h: p.hp, m: p.mecha ? 1 : p.stats.maxHp, sh: p.shield, shm: p.stats.shieldMax,
+        ...(p.mecha ? { suits: suitSnapshot(p) } : {}),
         a: p.alive ? 1 : 0, o: p.out ? 1 : 0,
         iv: p.invuln > 0 ? 1 : 0, d: p.dashing > 0 ? 1 : 0,
         gh: p.ghost > 0 ? 1 : 0,
@@ -4015,19 +4396,24 @@ export class Game {
         ddm: p.stats.dashDist * (p.ll ? 1 + LAST_LIGHT.engineDashDist *
           ((this.lightOnline(p, 'engineL') ? 1 : 0) + (this.lightOnline(p, 'engineR') ? 1 : 0)) : 1),
         sco: p.score, ki: p.kills,
-        sp: Math.round(p.stats.speed * (p.ll ? 1 + LAST_LIGHT.engineSpeed *
+        sp: Math.round(this.moveSpeed(p) * (p.ll ? 1 + LAST_LIGHT.engineSpeed *
           ((this.lightOnline(p, 'engineL') ? 1 : 0) + (this.lightOnline(p, 'engineR') ? 1 : 0)) : 1)),
         dr: p.stats.drones,
-        ch: p.charges,
+        ...(p.stats.buzzsaws ? { saw: p.stats.buzzsaws, sa: +((this.formT * SAW_SPEED) % TAU).toFixed(3) } : {}),
+        ...(p.stats.projector && p.wing.length ? { projected: 1 } : {}),
+        ch: p.charges, chMax: p.stats.maxCharges,
         ab: abilityFor(p.shipId)?.id || '',
         na: p.stats.noAbility ? 1 : 0,
         sq: p.stats.squad ? 1 : 0,
         ...(p.stats.squad ? { mx: +(p.moxie ?? SQUAD.moxieMin).toFixed(2) } : {}),
         ...(p.stats.marksman ? { mk: 1, st: p.streak || 0 } : {}),
         ar: p.arcOn ? 1 : 0,
+        ...(p.frenzyStacks.length ? { fr: p.frenzyStacks.length } : {}),
+        ...(p.hymnStacks.length ? { hy: p.hymnStacks.length } : {}),
         ...(p.snareT > 0 ? { sn: +p.snareT.toFixed(1) } : {}),
         ...(p.stats.reliquary ? {
           ch2: Math.round(p.choir), chm: choirMax(this.level),
+          shrine: this.shrines.some(sh => sh.owner === p.id),
           gl: p.golems.map(gm => [gm.id, Math.round(gm.x), Math.round(gm.y), gm.hp,
             this.golemImmune(p, gm) ? 1 : 0]),
           st: +Math.min(CHOIR.still, p.stillT).toFixed(2),
@@ -4052,7 +4438,7 @@ export class Game {
           sf: p.seraph.map(f => [f.id, Math.round(f.x), Math.round(f.y), f.state === 'home' ? 1 : 0, f.side]),
         } : {}),
         ...(p.stats.barrier ? {
-          ac: (p.arc || []).map(sg => Math.round((sg.hp / arcPanelMax(p.stats.maxHp)) * 100)),
+          ac: (p.arc || []).map(sg => Math.round((sg.hp / arcPanelMax(p.stats.maxHp, p.stats.arcBonus)) * 100)),
           ad: (p.arc || []).map(sg => (sg.down ? 1 : 0)),
         } : {}),
         // The id leads. These are positional arrays, and without something to
@@ -4061,7 +4447,8 @@ export class Game {
         // craft behind it shifts a place and gets interpolated toward a
         // stranger's position for a frame. The `home` flag shifts with it,
         // which is what made them visibly flip end-for-end.
-        wg: p.wing.map(w => [w.id, Math.round(w.x), Math.round(w.y), this.wingImmune(p, w) ? 1 : 0]),
+        wg: p.wing.map(w => [w.id, Math.round(w.x), Math.round(w.y), this.wingImmune(p, w) ? 1 : 0,
+          ...(w.suit ? [w.suit.model, +w.laser.toFixed(2)] : [])]),
         // carriers only — everyone else pays nothing for these on the wire
         ...(p.stats.carrier ? {
           fg: p.fighters.map(f => [
@@ -4118,13 +4505,18 @@ export class Game {
       })(),
       hl: this.hulls.map(h => [Math.round(h.x), Math.round(h.y), h.c, +h.t.toFixed(1)]),
       sr: this.shrines.map(sh => [Math.round(sh.x), Math.round(sh.y), sh.c, +sh.t.toFixed(1), sh.r || SHRINE.r]),
+      tt: this.totems.map(t => [Math.round(t.x), Math.round(t.y), t.hp, +t.t.toFixed(1), +t.pulse.toFixed(2)]),
       am: this.amalgams.map(a => [a.id, Math.round(a.x), Math.round(a.y), a.c,
         +a.ang.toFixed(3)]),
       rf: this.rifts.map(r => [Math.round(r.x), Math.round(r.y), Math.round(r.tx), Math.round(r.ty), r.c, +r.t.toFixed(1), r.arm > 0 ? 1 : 0]),
-      pb: this.pbullets.map(b => [Math.round(b.x), Math.round(b.y), b.r, b.c, Math.round(b.vx), Math.round(b.vy)]),
+      pb: this.pbullets.map(b => {
+        const shot = [Math.round(b.x), Math.round(b.y), b.r, b.c, Math.round(b.vx), Math.round(b.vy)];
+        if (b.missile) shot.push(1);
+        return shot;
+      }),
       eb: this.ebullets.map(b => (b.tx === undefined
-        ? [Math.round(b.x), Math.round(b.y), b.r, Math.round(b.vx), Math.round(b.vy), b.k]
-        : [Math.round(b.x), Math.round(b.y), b.r, Math.round(b.vx), Math.round(b.vy), b.k,
+        ? [Math.round(b.x), Math.round(b.y), Math.round(b.r * 100) / 100, Math.round(b.vx), Math.round(b.vy), b.k]
+        : [Math.round(b.x), Math.round(b.y), Math.round(b.r * 100) / 100, Math.round(b.vx), Math.round(b.vy), b.k,
           Math.round(b.tx), Math.round(b.ty), b.blast])),
       pk: this.pickups.map(k => [Math.round(k.x), Math.round(k.y), k.type === 'core' ? 0 : k.type === 'heal' ? 1 : 2]),
       bm: this.beams.map(b => [Math.round(b.x), b.c, +b.t.toFixed(2)]),

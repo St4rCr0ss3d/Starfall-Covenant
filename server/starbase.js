@@ -7,6 +7,7 @@ import { rollOffers, getUpgrade } from './upgrades.js';
 import { publicView, getContract } from './contracts.js';
 import { abilityFor, MAX_CHARGES } from './ships.js';
 import { FINAL_SECTOR } from './constants.js';
+import { hiredCount, hullCount } from './mecha.js';
 
 // Shelf prices climb hard with depth. Cores earned per sector grow the same
 // way, so a late-run shelf should cost a late-run wallet — early sectors used
@@ -26,7 +27,7 @@ export const SERVICES = {
   },
   life: { id: 'life', name: 'Cloned Pilot', desc: '+1 crew life (shared)', base: 260 },
   wingman: {
-    id: 'wingman', name: 'Hire Wingman', base: 150,
+    id: 'wingman', name: 'Hire Wingman', base: 75,
     desc: 'An escort flies your wing and fires with you — until it takes a hit',
   },
   charge: {
@@ -34,7 +35,7 @@ export const SERVICES = {
     id: 'charge', name: 'Ability Charge', base: 80,
     desc: 'One more use of your hull\'s signature move',
   },
-  reroll: { id: 'reroll', name: 'Requisition Reroll', desc: 'Restock the shelves', base: 90 },
+  reroll: { id: 'reroll', name: 'Requisition Reroll', desc: 'Restock the shelves', base: 67.5 },
   tip: {
     id: 'tip', name: 'Tip the Server', base: 35,
     desc: 'Buy the crew a round — +2% luck for the rest of the run',
@@ -80,15 +81,28 @@ export function servicePrice(id, level, timesBought = 0) {
 }
 
 /** Roll one pilot's personal shelf. `slots` grows with the Trade Licence unlock. */
-export function rollStock(player, level, rng, slots = 3, rarity) {
-  return rollOffers(player, slots, rng, { rarity }).map(o => ({
+export function rollStock(player, level, rng, slots = 3, rarity, { initial = false, exclude } = {}) {
+  const stock = rollOffers(player, slots, rng, { rarity, exclude }).map(o => ({
     ...o,
     kind: 'upgrade',
     cost: upgradePrice(o.rarity, level),
   }));
+  if (initial && player.stats.freeStock) {
+    const pool = stock.slice();
+    for (let i = 0; i < player.stats.freeStock && pool.length; i++) {
+      const index = Math.min(pool.length - 1, Math.floor(rng() * pool.length));
+      pool.splice(index, 1)[0].cost = 0;
+    }
+  }
+  return stock;
 }
 
-/** What a pilot sees when the shutters go up. */
+/** Munitions Locker discounts only the charge bought by its owner. */
+export function chargePrice(player, level) {
+  const price = servicePrice('charge', level);
+  return player.meta?.m_charge ? Math.round(price / 2) : price;
+}
+
 /**
  * Why this pilot cannot buy a charge, or null if they can.
  *
@@ -101,17 +115,18 @@ export function rollStock(player, level, rng, slots = 3, rarity) {
 export function chargeBlocked(player) {
   if (player.stats?.noAbility) return 'reactor gutted — no core to charge';
   if (abilityFor(player.shipId)?.hold) return 'held, not charged — nothing to load';
-  if (player.charges >= MAX_CHARGES) return `${player.charges}/${MAX_CHARGES} loaded — full`;
+  const cap = player.stats?.maxCharges ?? MAX_CHARGES;
+  if (player.charges >= cap) return `${player.charges}/${cap} loaded — full`;
   return null;
 }
 
 export function stockFor(game, player) {
-  const wings = player.wing.length;
+  const wings = hiredCount(player);
   return {
     cores: player.cores,
     level: game.level,
     medals: game.medals,
-    hull: player.hp,
+    hull: hullCount(player),
     // A destroyed Last Light subsystem removes its point from the live maximum,
     // but the dock still shows (and can repair toward) the complete flagship.
     maxHull: player.stats.maxHp + (player.ll?.lost.length || 0),
@@ -119,7 +134,7 @@ export function stockFor(game, player) {
     wingmen: wings,
     maxWingmen: MAX_WINGMEN,
     charges: player.charges,
-    maxCharges: MAX_CHARGES,
+    maxCharges: player.stats.maxCharges,
     ability: abilityFor(player.shipId) || null,
     coopetition: !!game.coopetition,
     turn: null,
@@ -134,10 +149,12 @@ export function stockFor(game, player) {
         ...SERVICES.repair,
         cost: player.stats.freeRepair ? 0 : servicePrice('repair', game.level),
         note: player.stats.freeRepair ? 'dock rights — free' : undefined,
-        disabled: player.hp >= player.stats.maxHp && !(player.ll?.lost.length),
+        disabled: hullCount(player) >= player.stats.maxHp && !(player.ll?.lost.length),
+        ...(player.mecha ? { desc: 'Rebuild one destroyed suit' } : {}),
       },
       {
         ...SERVICES.invest,
+        desc: `Cashes out at the next Starbase for ${INVEST_MIN}× to ${game.starcoinMax}× its price there`,
         cost: investCost(game.level),
         // nothing to cash out into after the last shore leave, and the crew
         // each pilot holds one position at a time
@@ -153,8 +170,9 @@ export function stockFor(game, player) {
           ...SERVICES.charge,
           name: `${abilityFor(player.shipId)?.name || 'Ability'} Charge`,
           desc: abilityFor(player.shipId)?.desc || SERVICES.charge.desc,
-          cost: servicePrice('charge', game.level, player.charges),
-          note: why || `${player.charges}/${MAX_CHARGES} loaded`,
+          cost: chargePrice(player, game.level),
+          note: why || `${player.charges}/${player.stats.maxCharges} loaded` +
+            (player.meta?.m_charge ? ' · 50% off' : ''),
           disabled: !!why,
         };
       })(),

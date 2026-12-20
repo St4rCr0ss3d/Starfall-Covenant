@@ -71,6 +71,7 @@ export const ENEMY_KIND = {
   PRAETORIAN: 10, // the Preator's elite guard
   SPLITTER: 11,   // early rank-and-file hull that breaks into two weak minions
   MINE_LAYER: 12, // late back-row ranged hull that seeds drifting mines
+  MAULER: 13,    // armored melee diver
 };
 
 // Enemy projectile flavours (drives size, colour and behaviour on the client).

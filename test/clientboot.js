@@ -364,7 +364,8 @@ const snap = (over = {}) => ({
       { i: 90, k: 5, x: 640, y: 170, r: 70, h: 300, m: 400, f: 1, b: 1, bt: 'vizier', cl: 0, sp: 1.2, st: 0 },
       { i: 91, k: 5, x: 380, y: 170, r: 70, h: 300, m: 400, f: 0, b: 1, bt: 'vizier', cl: 1, sp: 0.4, st: 0 },
     ],
-    pb: [[640, 600, 5, 0, 0, -900]],
+    pb: [[640, 600, 5, 0, 0, -900], [480, 530, 6, 0, 300, -555, 1]],
+    tt: [[620, 710, 2, 40, 2.5]],
     eb: [
       [500, 300, 7, 0, 320, 0],
       [520, 280, 14, 0, 180, 1, 560, 690, 84],   // artillery shell + its mark
@@ -430,6 +431,15 @@ ok('hull pips are drawn per hull point',
 ok('the ability panel names your move and charges',
   /STASIS WASH/.test(String(el('#abName').textContent)) &&
   (el('#abCharges').innerHTML.match(/class="on"/g) || []).length === 2);
+{
+  const { ps } = snap().s;
+  Object.assign(ps[0], { chMax: 4, saw: 2, sa: 1.1, projected: 1, wg: [[42, 594, 710, 0]] });
+  recv(snap({ ps }));
+  await new Promise(r => setTimeout(r, 240));
+  ok('an empty fourth charge slot appears without changing the two loaded charges',
+    (el('#abCharges').innerHTML.match(/<i /g) || []).length === 4 &&
+    (el('#abCharges').innerHTML.match(/class="on"/g) || []).length === 2);
+}
 // --- boost gauge: fills with the dash cooldown, pulses when ready ----------
 // the gauge column is the only fillRect 18 wide at x=150 on the stick canvas
 const gaugeFill = async dc => {
@@ -607,6 +617,21 @@ ok('every enemy kind, boss and bullet flavour renders without error',
 ok('all four hulls, an arc barrier and a lance beam render together',
   errors.length === 0, errors[0]?.split('\n')[0] || '');
 
+{
+  const me = { ...snap().s.ps[0], s: 'mecha', h: 1, m: 1, ab: 'salvo',
+    suits: { model: 'Mk-38', total: 4, cap: 4, flying: 1, reserve: 2 },
+    wg: [[71, 600, 690, 0, 'Mk-007', 2.4]] };
+  recv(snap({ ps: [me] }));
+  await new Promise(r => setTimeout(r, 220));
+  ok('Mecha-Man shows the occupied model and deployed and reserve counts',
+    el('#hullName').textContent.includes('Mk-38') && el('#hullSuits').textContent.includes('1 OUT · 2 READY'));
+  const start = sent.length;
+  for (const type of ['keydown', 'keyup']) fireWindow(type, { code: 'KeyE', preventDefault() {} });
+  const edges = sent.slice(start).filter(m => m.t === 'suit' || m.t === 'ability');
+  ok('E sends just the suit controls on Mecha-Man',
+    edges.length === 2 && edges.every(m => m.t === 'suit') && edges[0].held === 1 && edges[1].held === 0);
+  recv(snap());
+}
 fireWindow('keydown', { code: 'KeyQ', preventDefault() {} });
 await new Promise(r => setTimeout(r, 20));
 ok('Q fires the ship ability', sent.some(m => m.t === 'ability'));
@@ -689,6 +714,13 @@ ok('draft screen became active', el('#screen-draft').classList.contains('active'
 fireWindow('keydown', { code: 'Digit2', preventDefault() {} });
 await new Promise(r => setTimeout(r, 20));
 ok('number keys pick an upgrade', sent.some(m => m.t === 'pick' && m.id === 'life'));
+recv({ t: 'draft', label: 'FIELD REQUISITION 2/2', picked: { 7: null }, offers: [
+  { id: 'hp1', name: 'Plated Hull', desc: '+1 max hull', rarity: 'common' },
+] });
+fireWindow('keydown', { code: 'Digit1', preventDefault() {} });
+ok('a second Field Requisition shows progress and unlocks the new pick',
+  el('#draftTitle').textContent === 'FIELD REQUISITION 2/2' &&
+  sent.some(m => m.t === 'pick' && m.id === 'hp1'));
 
 // --- starbase --------------------------------------------------------------
 recv(snap({ lv: 5, ph: 'starbase', pt: 90, co: 900, md: 1, bs: 'warden' }));
@@ -707,7 +739,7 @@ recv({ t: 'starbase', state: {
   ],
   stock: [
     { id: 'dmg1', name: 'Overcharged Coils', desc: '+25% damage', rarity: 'common', team: false, risk: false, cost: 130 },
-    { id: 'glass', name: 'Glass Cannon', desc: '+50% dmg, -1 hull', rarity: 'rare', team: false, risk: true, cost: 360 },
+    { id: 'glass', name: 'Glass Cannon', desc: '+50% dmg, -1 hull', rarity: 'rare', team: false, risk: true, cost: 0 },
       { id: 'locksight', name: 'Locksight Array', desc: 'Bullets hunt', rarity: 'contraband', team: false, risk: true, cost: 3000 },
   ],
   services: [
@@ -734,6 +766,7 @@ ok('contraband stock is marked out on the shelf',
   el('#sbStock').innerHTML.includes('CONTRABAND') &&
   el('#sbStock').innerHTML.includes('r-contraband'));
 ok('unaffordable stock is marked', el('#sbStock').innerHTML.includes('poor'));
+ok('On the House uses a free price label', el('#sbStock').innerHTML.includes('>FREE</span>'));
 ok('services render', el('#sbServices').innerHTML.includes('Cloned Pilot'));
 
 ok('the wingman berth is offered with its strength',
