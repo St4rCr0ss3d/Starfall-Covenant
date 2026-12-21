@@ -169,7 +169,8 @@ export function stepRecall(game, p, dt) {
 // slower than most fire: a stray shot misses, a closing wall still connects.
 const DODGE = {
   look: 0.20,         // seconds of incoming fire a suit reads ahead
-  speed: 160,         // sidestep speed
+  speed: 160,         // base dash speed, also used on rescue flights
+  cooldownSpeed: 105, // patrol sidesteps between dashes
   back: 240,          // speed of the flight back to the patrol afterwards
   margin: 7,          // clearance it wants beyond a graze
   rescue: 1.5,        // seconds of weaving a rescuer gets before it just commits
@@ -281,7 +282,7 @@ export function flySuit(w, dt, threats = [], speed = w.stats.speed) {
   // work during cooldown, and neither grants additional invulnerability.
   w.dashT = Math.max(0, w.dashT - dt);
   w.dashing = Math.max(0, w.dashing - dt);
-  const dodge = DODGE.speed * (!w.dashT || w.dashing ? w.stats.dashDist : 1);
+  const dodge = !w.dashT || w.dashing ? DODGE.speed * w.stats.dashDist : DODGE.cooldownSpeed;
   const move = sidestep(w, mx, my, dt, threats, WORLD_H / 2, w.patrolX, w.patrolY, dodge);
   if (move) {
     [mx, my] = move;

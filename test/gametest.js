@@ -5324,9 +5324,9 @@ function rollOffersHas(player, risky) {
     for (let i = 0; i < Math.ceil((px / spd) * 60); i++) g.stepBullets(DT);
   };
 
-  ok('the roster is built from three calibres', (() => {
+  ok('the roster is built from four calibres', (() => {
     const sizes = new Set(SHIPS.map(sh => baseStats(sh.id).bulletSize));
-    return sizes.size === 3;
+    return sizes.size === 4;
   })(), SHIPS.map(sh => `${sh.name} ${baseStats(sh.id).bulletSize}`).join(', '));
   ok('the hulls built around range carry the big rounds',
     baseStats('lancer').bulletSize === baseStats('bulwark').bulletSize &&
@@ -6054,7 +6054,9 @@ function rollOffersHas(player, risky) {
     SHIPS.every(s => s.id === 'gaggle' || baseStats(s.id).speed < b.speed), `${b.speed}`);
   ok('with the shortest dodge cooldown',
     SHIPS.every(s => s.id === 'gaggle' || baseStats(s.id).dashCd > b.dashCd), `${b.dashCd}s`);
-  ok('and the weakest guns', SHIPS.every(s => s.id === 'gaggle' || baseStats(s.id).damage > b.damage));
+  ok('only Mecha-Man deals less base damage per shot than the Lads',
+    SHIPS.every(s => s.id === 'gaggle' ||
+      (s.id === 'mecha' ? baseStats(s.id).damage < b.damage : baseStats(s.id).damage > b.damage)));
   ok('it is not meant to be the strongest hull',
     hullDps('gaggle') < hullDps('scout') && hullDps('gaggle') < hullDps('weaver'),
     `${hullDps('gaggle').toFixed(1)} dps`);
@@ -7364,6 +7366,7 @@ function rollOffersHas(player, risky) {
 
 // Mecha-Man: suit inventory, controls, rescue and temporary model kits.
 {
+  const baseGun = baseStats('mecha');
   function launch() {
     const g = new Game({ seed: 17 });
     const p = g.addPlayer(1, 'Ironman', 'mecha', {}, 0);
@@ -7377,8 +7380,9 @@ function rollOffersHas(player, risky) {
   const near = (a, b) => Math.abs(a - b) < 1e-7;
   {
     const { g, p, tap } = launch();
-    ok('Mecha-Man starts with a lighter, slower gun than Scout',
-      near(p.stats.damage, 1.2) && near(p.stats.fireRate, 5.9));
+    ok('Mecha-Man starts at 5.5 base DPS with slightly smaller rounds',
+      near(p.stats.damage, 1.1) && near(p.stats.fireRate, 5) && near(p.stats.bulletSize, .95) &&
+      near(hullDps('mecha'), 5.5) && near(shotRange(p.stats.bulletSize), 845.5));
     g.applyUpgrade(p, getUpgrade('hp1'));
     p.x = 55; p.y = 100;
     tap(); tap(); tap(); tap();
@@ -7443,6 +7447,30 @@ function rollOffersHas(player, risky) {
     ok('a solid wall of fire still brings a suit down', !p.wing.includes(lost));
   }
   {
+    const { g, p, tap } = launch();
+    p.mecha.suits[1].model = 'Mk-1';
+    tap();
+    const w = p.wing[0];
+    w.invuln = 0;
+    w.suit.path = 2;
+    w.patrolX = 640; w.patrolY = 600;
+    // Repeat the same incoming shot at the turnaround of a horizontal patrol.
+    function dodgeSpeed() {
+      w.phase = Math.PI / 2;
+      w.x = 752; w.y = 600;
+      g.ebullets.length = 0;
+      g.spawnEnemyBullet(w.x, w.y - 55, Math.PI / 2, 360);
+      g.stepWingmen(p, DT, false);
+      return Math.hypot(w.x - 752, w.y - 600) / DT;
+    }
+    ok('a fresh patrol dodge starts a full-speed dash', near(dodgeSpeed(), 160) && w.dashT > 0);
+    ok('the active dash keeps its speed', near(dodgeSpeed(), 160));
+    w.dashing = 0;
+    ok('a follow-up shot during cooldown gets a weaker sidestep', near(dodgeSpeed(), 105));
+    w.dashT = DT;
+    ok('the full dodge returns as soon as the dash recharges', near(dodgeSpeed(), 160));
+  }
+  {
     const { g, p, tap, snap } = launch();
     ok('Mecha-Man starts with one HP, Lance Rounds and three spare suits',
       p.hp === 1 && p.stats.pierce === 1 && snap().suits.model === 'Mk-38' && snap().suits.reserve === 3);
@@ -7495,7 +7523,8 @@ function rollOffersHas(player, risky) {
     g.stepSuitGuns(p, DT, 1, false, [p]);
     const shot = g.pbullets[0];
     ok('deployed Mk-1 fires at 41% of its own rate with earned Escort Doctrine',
-      near(p.wing[0].fireT, 1 / (0.41 * 5.9 * .75)) && near(shot.dmg, 1.2 * 1.2 * 1.3));
+      near(p.wing[0].fireT, 1 / (0.41 * baseGun.fireRate * .75)) &&
+      near(shot.dmg, baseGun.damage * 1.2 * 1.3) && near(shot.r, 4.75));
     ok('Mk-1 carries its warhead and fragment but no Mk-38 pierce or bonus Missile Pods',
       shot.splash === .1 && shot.fragments === 1 && !shot.pierce && shot.spd === 675 &&
       p.wing[0].stats.missilePods === 1 && p.stats.missilePods === 2 && !p.stats.fragments);
@@ -7630,7 +7659,7 @@ function rollOffersHas(player, risky) {
     seeker.x += 300;
     g.stepSuitGuns(p, DT, 1, false, [p]);
     ok('unpiloted Mk-2 uses Bond Field near the pilot without granting Escort Doctrine',
-      near(g.pbullets[0].dmg, 1.2 * .8 * 1.12) && near(g.pbullets[1].dmg, 1.2 * .72));
+      near(g.pbullets[0].dmg, baseGun.damage * .8 * 1.12) && near(g.pbullets[1].dmg, baseGun.damage * .72));
     g.hurtPlayer(p, 1);
     g.stepHulls(DT);
     g.healPlayer(p, 1);
@@ -7642,10 +7671,10 @@ function rollOffersHas(player, risky) {
     g.stepSuitGuns(p, DT, 1, false, [p]);
     ok('a pilot swap preserves the deployed Mk-42 and activates Mk-2 Escort Doctrine once',
       p.mecha.pilot === escort.suit && p.wing[0] === seeker && g.pbullets[0].homing === .75 &&
-      !g.pbullets[0].pierce && near(g.pbullets[0].dmg, 1.2 * 1.2 * .72 * 1.3));
+      !g.pbullets[0].pierce && near(g.pbullets[0].dmg, baseGun.damage * 1.2 * .72 * 1.3));
     ok('a rebuilt Mk-38 keeps both of its built-ins as a wingman',
       rebuilt.suit.model === 'Mk-38' && rebuilt.stats.missilePods === 2 && g.pbullets[1].pierce === 1 &&
-      !g.pbullets[1].homing && near(g.pbullets[1].dmg, 1.2 * 1.2 * 1.3));
+      !g.pbullets[1].homing && near(g.pbullets[1].dmg, baseGun.damage * 1.2 * 1.3));
   }
   const kits = [
     ['Mk-14', [120,75,75,60,100,80,120], s => s.phantom === 0.2],
@@ -7671,7 +7700,7 @@ function rollOffersHas(player, risky) {
     g.stepHulls(DT);
     g.applyUpgrade(p, getUpgrade('speed1'));
     ok(model + ' applies its kit once over permanent refits', kit(p.stats) && !p.stats.ramp &&
-      p.stats.maxHp === 4 && p.hp === 1 && near(p.stats.damage, 1.2 * 1.2 * pct[1] / 100) &&
+      p.stats.maxHp === 4 && p.hp === 1 && near(p.stats.damage, baseGun.damage * 1.2 * pct[1] / 100) &&
       keys.every((key, i) => near(p.stats[key], p.mecha.base[key] * pct[i] / 100)));
     if (model === 'Mk-42') {
       g.applyUpgrade(p, getUpgrade('frenzy'));
@@ -7681,7 +7710,7 @@ function rollOffersHas(player, risky) {
       p.wing[0].frenzyStacks.push(3);
       g.stepSuitGuns(p, DT, 1, false, [p]);
       ok('Mk-3 combines its own Frenzy with earned Frenzy and ignores Mk-42 targeting and stacks',
-        !g.pbullets[0].homing && near(1 / p.wing[0].fireT, 5.9 * .95 * .95 * 1.30 * .41));
+        !g.pbullets[0].homing && near(1 / p.wing[0].fireT, baseGun.fireRate * .95 * .95 * 1.30 * .41));
     }
     if (model === 'Mk-44') {
       for (let i = 0; i < 2; i++) { p.invuln = 0; g.hurtPlayer(p, 1); }

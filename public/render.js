@@ -25,6 +25,13 @@ export function suitStyle(model) {
   return SUIT_STYLES[model] || SUIT_STYLES['Mk-38'];
 }
 
+export const SUIT_STATUS = {
+  pilot: { color: '#ffffff', label: 'Piloted' },
+  reserve: { color: '#3d9dff', label: 'In reserve' },
+  wing: { color: '#ffe23d', label: 'Deployed' },
+  lost: { color: '#ff3b2f', label: 'Destroyed' },
+};
+
 //                     grunt      weaver     tank       shooter    elite      boss       minion
 const ENEMY_COLOR = ['#ff5a5a', '#ff9f43', '#c86bff', '#ffe14d', '#ff2fa0', '#ff3860', '#ff8b5a',
   //                 warder     cantor     bastion    praetorian splitter mine layer mauler
@@ -2618,8 +2625,16 @@ export class Renderer {
 
       if (me.ab) {
         if (me.suits) {
-          ctx.fillStyle = suitStyle(me.suits.model).highlight;
-          ctx.fillText(`${me.suits.model} · ${me.suits.flying} OUT · ${me.suits.reserve} READY [E]`, 20, WORLD_H - 74);
+          let x = 20;
+          for (const [model, state] of me.suits.roster || []) {
+            const status = SUIT_STATUS[state];
+            if (!status) continue;
+            ctx.fillStyle = status.color;
+            ctx.fillRect(x, WORLD_H - 81, 7, 7);
+            ctx.fillStyle = '#dfeff9';
+            ctx.fillText(model, x + 11, WORLD_H - 74);
+            x += 68;
+          }
         }
         const has = me.ch > 0 && (!me.suits || me.suits.flying > 0);
         ctx.fillStyle = has || me.markT ? '#ffd23d' : '#44586e';

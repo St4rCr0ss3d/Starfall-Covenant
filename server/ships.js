@@ -66,9 +66,10 @@ export const SHOT = {
   floor: 0.35,        // the fraction it thins to before it is gone
 };
 
-// The three classes the roster is built from.
+// Base round sizes before upgrades and suit modifiers.
 const SHOT_BIG = 1.5;     // Lancer, Bulwark — reaches the far end of the field
 const SHOT_MED = 1.0;     // Scout, Weaver — most of it
+const SHOT_MECHA = 0.95;
 const SHOT_SMALL = 0.72;  // The Lads, Vanguard — hulls that have to be close
 
 /** How far a round of this size travels before it stops existing. */
@@ -176,8 +177,8 @@ export const SHIPS = [
     secret: true, secretCover: 'gaggle', secretColor: 'blood-orange',
     blurb: 'Four suits share your upgrades. Each keeps its own kit and fires at 41% of its own rate when deployed. Suits can recover your wreck.',
     base: {
-      maxHp: 4, speed: 340, fireRate: 5.9, damage: 1.2, bulletSpeed: 900, shots: 1,
-      dashCd: 2.5, bulletSize: SHOT_MED, hitR: 9,
+      maxHp: 4, speed: 340, fireRate: 5, damage: 1.1, bulletSpeed: 900, shots: 1,
+      dashCd: 2.5, bulletSize: SHOT_MECHA, hitR: 9,
     },
   },
   {

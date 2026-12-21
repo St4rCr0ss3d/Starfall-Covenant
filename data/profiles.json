@@ -2763,8 +2763,8 @@
         "m_invictus"
       ],
       "equipped": [
-        "m_hp",
-        "m_risk"
+        "m_bonus",
+        "m_life"
       ],
       "ships": [
         "scout",

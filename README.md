@@ -280,7 +280,7 @@ distinct escort hull of their own.
 | **Bulwark** | The crew's wall. A slab with heavy shoulders and heavy slugs, and a barrier it holds up for as long as the panels last. | **Arc Barrier** — *held*, not spent. Three panels with their own hull, covering anyone behind them |
 | **Lancer** | Rail shots gain damage with distance and consecutive hits. Firing slows the ship to 60% speed. | **Marked for Death** — for 10 seconds, mark targets for the crew and spread the mark with homing fragments. |
 | **Weaver** | One seeking round, a paper hull, and a thread between everything it touches. Its own gun is among the weakest in the fleet; the **web** is what makes it worth flying. | **Snare Field** — Slows enemy fire for 10 seconds. Rounds shrink and disappear after 2 seconds inside the field. |
-| **The Lads** | Not a ship. Five lads flying a V who insist this counts, and somehow the paperwork went through — every hull point is one of them. Fastest hull in the fleet, shortest dodge cooldown, weakest guns. | **Pull the Boys!** — the whole crew snaps back to full strength, untouchable for 1.5s |
+| **The Lads** | Five lads fly in a V, one per hull point. They have the fastest hull in the fleet, the shortest dodge cooldown and the lowest damage per shot on the open roster. | **Pull the Boys!** — the whole crew snaps back to full strength, untouchable for 1.5s |
 | **Vanguard** | A carrier — the largest ordinary hull in the fleet, and the slowest. Never fires a shot itself. | **Full Sortie** — scrambles the whole bay at once, and puts a fresh escort on every crewmate's wing |
 
 Marked for Death, Pull the Boys! and Full Sortie benefit the whole crew.
@@ -293,15 +293,15 @@ blood-orange card. You can leave The Lads locked and keep the unlock after renam
 
 You start in **Mk-38** with three other suits in reserve and one stack of **Missile Pods**
 that stays with you across suit changes. Mk-38 has a second stack built in, so you have
-two while you wear it. The pilot has **1 HP**. The base gun deals **1.2 damage** per shot
-at **5.9 shots per second**.
+two while you wear it. The pilot has **1 HP**. The base gun deals **1.1 damage** per shot
+at **5 shots per second** for **5.5 DPS** before missiles and suit bonuses.
 Max hull sets the size of the suit roster. Each point of repair brings one
 destroyed suit back to reserve. New suits draw from the unused models first.
 
 Tap **E** to deploy the next suit. Hold **E** to recall the most recently deployed
-suit every 0.4 seconds. The top-right HUD shows each model in its own slot.
-**YOU** marks your current suit. Blue marks the next suit to launch and the
-rest of your reserves, yellow marks deployed suits, and red marks lost suits.
+suit every 0.4 seconds. In the top-right HUD, white marks your current suit,
+blue marks reserves, yellow marks deployed suits and red marks destroyed
+suits. The first blue suit launches next.
 
 Each deployment sends a suit to a random patrol point in
 the bottom half of the arena. It flies a figure eight, circle, horizontal line
@@ -311,8 +311,10 @@ Each keeps its own model stats, built-in weapons and temporary effects.
 For example, Mk-1 splits its shots into fragments while Mk-42 fires homing
 rounds. Both credit their kills to you.
 
-Suits read incoming fire 0.20 seconds ahead and sidestep at a base speed of
-160 pixels per second. During patrol, a ready dash modifies the next sidestep.
+Suits read incoming fire 0.20 seconds ahead. During patrol, they dodge at
+160 pixels per second times their dash distance multiplier for 0.18 seconds,
+then sidestep at 105 pixels per second until the dash recharges.
+Rescue flights keep their 160-pixel-per-second sidestep.
 Mk-50 can ram enemies and collect pickups for you. Suits leave both hired
 escort slots free. Mk-2's built-in Escort Doctrine boosts your wingmen only
 while you pilot Mk-2. Earned Escort Doctrine always applies.
@@ -1091,7 +1093,8 @@ proportional to how big it started — which turns bullet size from pure upside 
 | Calibre | Hulls | Full size to | Gone at |
 |---|---|---|---|
 | **Big** (1.5) | Lancer, Bulwark | 840px | 1335px |
-| **Medium** (1.0) | Scout, Weaver, Reliquary, Mecha-Man, Last Light | 560px | 890px |
+| **Medium** (1.0) | Scout, Weaver, Reliquary, Last Light | 560px | 890px |
+| **Mecha-Man** (0.95) | Mecha-Man | 532px | 846px |
 | **Small** (0.72) | The Lads, Vanguard | 403px | 641px |
 
 The pilot band is 732px tall, so a big round crosses the whole arena and a small one does not.

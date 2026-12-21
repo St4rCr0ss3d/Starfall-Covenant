@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // STARFALL COVENANT — client. Netcode, input, interpolation, UI.
 // ---------------------------------------------------------------------------
-import { Renderer, QUALITY, DEFAULT_QUALITY, WORLD_W, WORLD_H, COLORS, SCENES, hullReach, squadReach, squadDrop, suitStyle } from './render.js';
+import { Renderer, QUALITY, DEFAULT_QUALITY, WORLD_W, WORLD_H, COLORS, SCENES, hullReach, squadReach, squadDrop, suitStyle, SUIT_STATUS } from './render.js';
 import { AudioDirector } from './audio.js';
 import { PLAYER_BAND_TOP, ENEMY_FLAGS as EF, HUD_MECHANICS, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from './protocol.js';
 
@@ -1466,38 +1466,22 @@ function drawSectorChart(level) {
   ctx.fillText('THRONE', x - 22, 13);
 }
 
-// Keep roster slots fixed through launches, losses, repairs and rescues.
-const SUIT_STATUS = {
-  pilot: ['pilot', 'YOU'], wing: ['out', 'OUT'], reserve: ['rdy', 'READY'],
-  next: ['rdy', 'NEXT'], lost: ['gone', 'LOST'],
-};
-
 function updateSuitBay(suits) {
+  // Interpolated frames share the latest snapshot's roster.
+  if (hudLast.suitRoster === suits?.roster) return;
+  hudLast.suitRoster = suits?.roster;
   const roster = suits?.roster || [];
   const key = roster.join('|');
   if (hudLast.suitBay === key) return;
   hudLast.suitBay = key;
   const bay = $('#suitBay');
-  bay.classList.toggle('on', roster.length > 0);
-  const next = roster.findIndex(([, state]) => state === 'reserve');
-  bay.innerHTML = roster.map(([model, state], i) => {
-    const [cls, label] = SUIT_STATUS[i === next ? 'next' : state];
-    return `<div class="suit-slot ${cls}"><canvas width="76" height="64" aria-hidden="true"></canvas>` +
-      `<b>${model}</b><small><i class="${cls}"></i>${label}</small></div>`;
+  const slots = roster.map(([model, state]) => {
+    const status = SUIT_STATUS[state];
+    if (!status) return '';
+    return `<div class="suit-slot"><i role="img" aria-label="${status.label}" style="background:${status.color}"></i>${model}</div>`;
   }).join('');
-
-  // Paint the same armor as the battlefield once per roster change.
-  const previous = renderer.ctx;
-  bay.querySelectorAll('canvas').forEach((cv, i) => {
-    const style = suitStyle(roster[i][0]);
-    const ctx = cv.getContext('2d');
-    const scale = .85 * style.scale;
-    ctx.translate(cv.width / 2, cv.height / 2 - 4);
-    ctx.scale(scale, scale);
-    renderer.ctx = ctx;
-    renderer.drawFlightArmor(0, style);
-  });
-  renderer.ctx = previous;
+  bay.classList.toggle('on', !!slots);
+  bay.innerHTML = slots;
 }
 
 function updateHud(s) {
@@ -1547,11 +1531,11 @@ function updateHud(s) {
   // the roster carries the display name — the id is not what to show a pilot
   setText('#hullName', me?.suits ? `MECHA-MAN · ${me.suits.model}` : shipName(me?.s));
   const suits = me?.suits;
-  if (suits) $('#hullSuits').style.color = suitStyle(suits.model).highlight;
-  setText('#hullSuits', suits
-    ? `${suits.kit || ''}${suits.armor ? ' · +1 ARMOR' : ''}\n` +
-      `${suits.total}/${suits.cap} SUITS · ${suits.flying} OUT · ${suits.reserve} READY`
-    : '');
+  if (hudLast.suitModel !== suits?.model) {
+    hudLast.suitModel = suits?.model;
+    if (suits) $('#hullSuits').style.color = suitStyle(suits.model).highlight;
+  }
+  setText('#hullSuits', suits ? `${suits.kit || ''}${suits.armor ? ' · +1 ARMOR' : ''}` : '');
   updateSuitBay(suits);
 
   // hull pips + shield
