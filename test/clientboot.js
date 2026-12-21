@@ -283,7 +283,7 @@ recv({ t: 'welcome', id: 7, ships: [
   { id: 'scout', name: 'SCOUT', blurb: 'fast', cost: 0, base: { maxHp: 3, damage: 1, fireRate: 6.5 },
     ability: { id: 'freeze', name: 'Stasis Wash', desc: 'Freezes every hostile' } },
   { id: 'lancer', name: 'LANCER', blurb: 'pierce', cost: 600, base: { maxHp: 4, damage: 2.6, fireRate: 3 },
-    ability: { id: 'lance', name: 'Lance Volley', desc: 'Column beams' } },
+    ability: { id: 'lance', name: 'Marked for Death', desc: 'Mark enemies for 10s' } },
 ], metaUpgrades: [
   { id: 'm_life', name: 'Reserve Bay', desc: '+1 crew life', cost: 2 },
   { id: 'm_hp', name: 'Reinforced Frames', desc: '+2 hull', cost: 3 },
@@ -329,7 +329,9 @@ ok('a full loadout says so', String(el('#loadoutCount').textContent) === '2/2' &
 
 // --- lobby -----------------------------------------------------------------
 recv({ t: 'joined', code: 'AB3D', id: 7 });
-recv({ t: 'room', code: 'AB3D', host: 7, phase: 'lobby', players: [
+recv({ t: 'room', code: 'AB3D', host: 7, phase: 'lobby', difficulty: 'easy',
+  difficulties: ['easy', 'normal', 'hard'].map(id => ({ id, name: id.toUpperCase(), desc: id })),
+  players: [
   { id: 7, name: 'Colin', ship: 'scout', color: 0, ready: false, medals: 7, owned: ['scout'], meta: {} },
   { id: 8, name: 'Bravo', ship: 'bulwark', color: 1, ready: false, medals: 0, owned: ['scout'], meta: {} },
 ] });
@@ -339,6 +341,9 @@ ok('crew roster renders both pilots and the host tag',
   el('#crewList').innerHTML.includes('Colin') && el('#crewList').innerHTML.includes('Bravo') &&
   el('#crewList').innerHTML.includes('HOST'));
 ok('lobby screen is the active one', el('#screen-lobby').classList.contains('active'));
+ok('the lobby shows all three difficulty options and highlights Easy',
+  ['easy', 'normal', 'hard'].every(id => el('#diffPick').innerHTML.includes(`data-diff="${id}"`)) &&
+  el('#diffPick').innerHTML.includes('diffbtn on" data-diff="easy"'));
 
 // --- a live sector ---------------------------------------------------------
 const snap = (over = {}) => ({
@@ -354,7 +359,6 @@ const snap = (over = {}) => ({
       { i: 9, n: 'Cleo', c: 2, s: 'lancer', x: 500, y: 700, h: 4, m: 4, sh: 0, shm: 0, a: 1, o: 0, iv: 0, d: 0, gh: 0, fx: '', rs: 0, dc: 0, dcm: 2.6, sco: 0, ki: 0, sp: 290, dr: 0, ch: 1, ab: 'lance', ar: 0, wg: [], rd: 0, pk: null, ug: 0 },
       { i: 10, n: 'Dane', c: 3, s: 'weaver', x: 800, y: 700, h: 3, m: 3, sh: 1, shm: 1, a: 1, o: 0, iv: 0, d: 1, gh: 0, fx: '', rs: 0, dc: 0, dcm: 2.0, sco: 0, ki: 0, sp: 305, dr: 0, ch: 3, ab: 'weave', ar: 0, wg: [], rd: 0, pk: null, ug: 0 },
     ],
-    bm: [[500, 2, 0.3]],
     // one of every enemy kind, plus a boss and a decoy that mirrors it
     es: [
       ...[0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12].map((k, i) => ({
@@ -362,12 +366,12 @@ const snap = (over = {}) => ({
         b: 0, sp: 0, st: i % 3 === 0 ? 1 : 0, sd: i % 2, bu: i % 3 === 0 ? 1 : 0,
         au: k === 7 || k === 8 ? 170 : 0,
         sn: i % 4 === 0 ? 1 : 0, sl: i % 5 === 0 ? 1 : 0, bp: i % 3 === 1 ? 1 : 0,
-        cp: k === 2 ? 1 : 0,
+        cp: k === 2 ? 1 : 0, q: k === 2 ? 2048 : 0,
       })),
       { i: 90, k: 5, x: 640, y: 170, r: 70, h: 300, m: 400, f: 1, b: 1, bt: 'vizier', cl: 0, sp: 1.2, st: 0 },
       { i: 91, k: 5, x: 380, y: 170, r: 70, h: 300, m: 400, f: 0, b: 1, bt: 'vizier', cl: 1, sp: 0.4, st: 0 },
     ],
-    pb: [[640, 600, 5, 0, 0, -900], [480, 530, 6, 0, 300, -555, 1]],
+    pb: [[640, 600, 5, 0, 0, -900], [480, 530, 6, 0, 300, -555, 1], [600, 220, 4, 2, 780, 0, 2]],
     tt: [[620, 710, 2, 40, 2.5]],
     eb: [
       [500, 300, 7, 0, 320, 0],
@@ -436,7 +440,7 @@ ok('the ability panel names your move and charges',
   (el('#abCharges').innerHTML.match(/class="on"/g) || []).length === 2);
 {
   const { ps } = snap().s;
-  Object.assign(ps[0], { chMax: 4, saw: 2, sa: 1.1, projected: 1, wg: [[42, 594, 710, 0]] });
+  Object.assign(ps[0], { chMax: 4, saw: 2, sa: 1.1, fate: 1, wg: [[42, 594, 710, 0]] });
   recv(snap({ ps }));
   await new Promise(r => setTimeout(r, 240));
   ok('an empty fourth charge slot appears without changing the two loaded charges',
@@ -617,13 +621,21 @@ ok('every enemy kind, boss and bullet flavour renders without error',
     !el('#abName').classList.contains('stripped') &&
     el('#abCharges').innerHTML.includes('class="on"'));
 }
-ok('all four hulls, an arc barrier and a lance beam render together',
+ok('all four hulls, an arc barrier, a death mark and a rail fragment render together',
   errors.length === 0, errors[0]?.split('\n')[0] || '');
+
+{
+  const me = { ...snap().s.ps[0], s: 'lancer', mk: 1, ab: 'lance', markT: 7.5 };
+  recv(snap({ ps: [me] }));
+  await new Promise(r => setTimeout(r, 220));
+  ok('Marked for Death displays its active countdown',
+    el('#abName').textContent === 'MARKED FOR DEATH' && el('#abDesc').textContent.includes('7.5s'));
+}
 
 {
   const me = { ...snap().s.ps[0], s: 'mecha', h: 1, m: 1, ab: 'salvo',
     suits: { model: 'Mk-38', total: 4, cap: 4, flying: 1, reserve: 2 },
-    wg: [[71, 600, 690, 0, 'Mk-007', 2.4]] };
+    wg: [[71, 600, 690, 0, 'Mk-44', 2.4, 1, 1]] };
   recv(snap({ ps: [me] }));
   await new Promise(r => setTimeout(r, 220));
   ok('Mecha-Man shows the occupied model and deployed and reserve counts',
@@ -660,6 +672,7 @@ const allEvents = [
   { t: 'charge', x: 1, y: 2 }, { t: 'mine', x: 1, y: 2 }, { t: 'minepop', x: 1, y: 2 },
   { t: 'sabotage', x: 1, y: 2 }, { t: 'hex', x: 1, y: 2, c: 0, s: 'jam' },
   { t: 'phase', x: 1, y: 2, c: 0 }, { t: 'chain', x: 1, y: 2, x2: 90, y2: 40, c: 0 },
+  { t: 'fate', x: 640, y: 700, x2: 594, y2: 710, c: 0 },
   { t: 'medal', x: 1, y: 2 }, { t: 'starbase' }, { t: 'buy', p: 7, k: 'up' }, { t: 'nofunds', p: 7 },
   // escorts and contracts
   { t: 'wingup', x: 1, y: 2, c: 0 }, { t: 'wingdown', x: 1, y: 2, c: 0 },

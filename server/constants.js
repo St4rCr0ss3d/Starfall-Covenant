@@ -23,28 +23,29 @@ export const PLAYER_NAMES_FALLBACK = ['Cyan', 'Magenta', 'Lime', 'Amber'];
 
 export const FINAL_SECTOR = 26;
 
-// Difficulty. Deliberately narrow: hard mode does not inflate health bars or
-// damage, it changes *what you fight*. The rank and file promote into heavier
-// ships earlier and far more often, and a boss's escort is drawn from the top
-// of the roster instead of the bottom.
+// HP growth is additive per sector, starting from base HP in sector one.
 export const DIFFICULTY = {
+  easy: {
+    id: 'easy', name: 'EASY',
+    desc: 'No HP growth per sector. Up to 4 rows.',
+    hpPerSector: 0, maxRows: 4,
+    promoteFrom: 11, promoteBoost: 0, eliteGuard: false,
+  },
   normal: {
     id: 'normal', name: 'NORMAL',
-    desc: 'The intended run. Heavy ships filter in from sector 11.',
-    promoteFrom: 11,     // first sector where grunts start promoting
-    promoteBoost: 0,     // added to the promotion chance
-    eliteGuard: false,   // bosses summon minions, not elites
+    desc: '+10% HP per sector. Up to 5 rows.',
+    hpPerSector: 0.10, maxRows: 5,
+    promoteFrom: 11, promoteBoost: 0, eliteGuard: false,
   },
   hard: {
     id: 'hard', name: 'HARD',
-    desc: 'Heavy ships from sector 4 and twice as often, and bosses field elites.',
-    promoteFrom: 4,
-    promoteBoost: 0.3,
-    eliteGuard: true,
+    desc: '+18% HP per sector. Up to 5 rows. Heavier enemies from sector 4.',
+    hpPerSector: 0.18, maxRows: 5,
+    promoteFrom: 4, promoteBoost: 0.3, eliteGuard: true,
   },
 };
 export const DIFFICULTIES = Object.values(DIFFICULTY);
-export function difficultyOf(id) { return DIFFICULTY[id] || DIFFICULTY.normal; }
+export function difficultyOf(id) { return DIFFICULTIES.find(d => d.id === id) || DIFFICULTY.normal; }
 
 export const PHASE = {
   LOBBY: 'lobby',

@@ -9,7 +9,7 @@ import { HUD_MECHANICS, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from '../public/pr
 export const ABILITIES = {
   salvo: {
     id: 'salvo', name: 'Solar Salvo',
-    desc: 'Deployed suits beam forward for 3s, dealing 250% damage every 0.25s. Tap E to deploy, hold E to recall.',
+    desc: 'Each deployed suit beams forward for 3s, dealing 250% of its own damage every 0.25s. Tap E to deploy, hold E to recall.',
   },
   freeze: {
     id: 'freeze', name: 'Stasis Wash',
@@ -22,8 +22,8 @@ export const ABILITIES = {
     hold: true,          // sustained, not a charge you spend
   },
   lance: {
-    id: 'lance', name: 'Lance Volley',
-    desc: 'Every pilot fires a column-clearing beam',
+    id: 'lance', name: 'Marked for Death',
+    desc: 'For 10s, hits mark enemies for +50% damage taken and −40% fire rate. Marked kills release 3 homing fragments that spread the mark at 300% damage each.',
   },
   weave: {
     id: 'weave', name: 'Snare Field',
@@ -174,7 +174,7 @@ export const SHIPS = [
   {
     id: 'mecha', name: 'MECHA-MAN', unlockCost: 0, ability: 'salvo',
     secret: true, secretCover: 'gaggle', secretColor: 'blood-orange',
-    blurb: 'One pilot, four suits and a set of Missile Pods. Deployed suits can recover your wreck. Repairs rebuild lost suits.',
+    blurb: 'Four suits share your upgrades. Each keeps its own kit and fires at 41% of its own rate when deployed. Suits can recover your wreck.',
     base: {
       maxHp: 4, speed: 340, fireRate: 5.9, damage: 1.2, bulletSpeed: 900, shots: 1,
       dashCd: 2.5, bulletSize: SHOT_MED, hitR: 9,
@@ -662,7 +662,7 @@ export function baseStats(shipId, meta = {}) {
     drones: b.drones ?? 0,
     buzzsaws: 0,
     evasive: false,
-    projector: false,
+    sharedFate: false,
     maxCharges: MAX_CHARGES,
     arcBonus: 0,
     freeStock: 0,

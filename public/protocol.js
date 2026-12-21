@@ -23,7 +23,7 @@ export const LAST_LIGHT_PARTS = Object.freeze([
 export const ENEMY_FLAGS = Object.freeze({
   FLASH: 1, BOSS: 2, CLOAK: 4, DIVE: 8, SHIELD: 16,
   BUFF: 32, CAPTIVE: 64, STUN: 128, SLOW: 256, BURN: 512,
-  BOUNTY: 1024,
+  BOUNTY: 1024, MARKED: 2048,
 });
 
 export const HUD_MECHANICS = Object.freeze({

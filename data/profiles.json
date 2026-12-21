@@ -2747,7 +2747,7 @@
     },
     "88d74520-fefa-44fd-be1f-6a81fdcbd368": {
       "name": "Irony Man",
-      "medals": 41,
+      "medals": 43,
       "unlocked": [
         "m_life",
         "m_wing",
@@ -2757,11 +2757,14 @@
         "m_stock",
         "m_risk",
         "m_charge",
-        "m_speed"
+        "m_speed",
+        "m_bonus",
+        "m_salvage",
+        "m_invictus"
       ],
       "equipped": [
         "m_hp",
-        "m_dmg"
+        "m_risk"
       ],
       "ships": [
         "scout",
@@ -2774,8 +2777,8 @@
         "lastlight",
         "mecha"
       ],
-      "best": 20,
-      "runs": 20,
+      "best": 26,
+      "runs": 23,
       "achievements": [
         "warden",
         "reliquary_unlocked",
@@ -2783,7 +2786,9 @@
         "collector",
         "generous",
         "preator",
-        "mecha_unlocked"
+        "mecha_unlocked",
+        "vizier",
+        "emperor"
       ]
     },
     "2e5d5782-afa8-49f8-b918-9dd5bafd5611": {

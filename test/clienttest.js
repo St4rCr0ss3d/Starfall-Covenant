@@ -668,7 +668,30 @@ ok('all four crew colours are defined in css and js',
   // The regression that froze the picture while the music played on: a golem
   // has no engine, and `drawHull` destructured `h.flame` unconditionally. One
   // throw inside the render loop and the client stops drawing forever.
-  const { Renderer: R2, HULLS: H2 } = await import('../public/render.js');
+  const { Renderer: R2, HULLS: H2, suitStyle } = await import('../public/render.js');
+  {
+    const models = ['Mk-38', 'Mk-42', 'Mk-3', 'Mk-1', 'Mk-2', 'Mk-44', 'Mk-14', 'Mk-50', 'Mk-7'];
+    const colors = models.map(model => suitStyle(model).color);
+    ok('all nine models have a distinct finish and the hangar defaults to blood orange',
+      new Set(colors).size === models.length && colors[0] === '#ff481f' && suitStyle().color === colors[0]);
+    const r = Object.create(R2.prototype);
+    const drawn = [];
+    let scale;
+    r.ctx = { save() {}, restore() {}, translate() {}, fillText() {}, fillRect() {}, scale(x) { scale = x; } };
+    r.drawFlightArmor = (_, style) => drawn.push([style.color, scale]);
+    for (const model of models) {
+      r.drawPlayers([{ i: 1, a: 1, n: 'Pilot', s: 'mecha', x: 0, y: 0, suits: { model },
+        wg: [[2, 20, 20, 0, 'Mk-44'], [3, 40, 40, 0, 'Mk-38']] }], 2);
+    }
+    const normal = drawn[1][1];
+    ok('pilot swaps preserve wing colors and only Mk-44 is enlarged in either role',
+      models.every((model, i) => {
+        const [heavy, starter, pilot] = drawn.slice(i * 3, i * 3 + 3);
+        return heavy[0] === suitStyle('Mk-44').color && heavy[1] > normal &&
+          starter[0] === colors[0] && starter[1] === normal && pilot[0] === colors[i] &&
+          pilot[1] === (model === 'Mk-44' ? heavy[1] : normal);
+      }));
+  }
   ok('every hull in the book can actually be drawn', (() => {
     const stub = () => {
       const c = {};
@@ -975,8 +998,9 @@ ok('all four crew colours are defined in css and js',
   ok('charges show in the HUD', /ABILITY_LABEL/.test(render));
   ok('every ability has a sound',
     ['ability', 'freeze', 'weave', 'arcblock'].every(n => new RegExp(`case '${n}':`).test(audio)));
-  ok('the arc barrier and lance beams are drawn',
-    /p\.ar/.test(render) && /drawBeams/.test(render));
+  ok('the arc barrier, death marks and homing rail fragments are drawn',
+    /p\.ar/.test(render) && /EF\.MARKED/.test(client) &&
+    /drawDeathMark/.test(render) && /drawRailShard/.test(render));
 
   ok('six celestial backdrops exist',
     /SCENES = \[/.test(render) && (render.match(/case '(planet|star|comets|galaxy|nebula)'/g) || []).length === 5);

@@ -173,10 +173,10 @@ export const UPGRADES = [
     apply: p => { p.stats.maxHp += 2; p.hp += 2; p.stats.dashCd *= 1.6; }, max: 3 },
 
   // --- contraband: run-defining, and earned rather than rolled ----------
-  { id: 'projector', name: 'Mothership Shield Projector', rarity: 'contraband',
+  { id: 'projector', name: 'Shared Fate', rarity: 'contraband',
     requires: { wingdmg: 1 }, strictRequires: true,
-    desc: 'You are immune to damage while at least one wingman escorts you',
-    apply: p => { p.stats.projector = true; }, max: 1 },
+    desc: 'A random wingman takes each hull hit for you, granting 0.75s of immunity. Evasive Maneuvers can save them.',
+    apply: p => { p.stats.sharedFate = true; }, max: 1 },
   { id: 'locksight', name: 'Locksight Array', rarity: 'contraband', risk: true,
     requires: { homing: 2 },
     desc: 'Bullets hunt relentlessly — but your hull is fixed at 1. The Last Light instead loses all core plating and permanently disables one subsystem',
@@ -284,7 +284,7 @@ export function rollOffers(player, n = 3, rng = Math.random,
     if (top.length >= n) pool = top;
   }
 
-  // Smuggled contraband can skip ordinary build paths. The projector
+  // Smuggled contraband can skip ordinary build paths. Shared Fate
   // always requires Escort Doctrine, including on a shared requisition.
   const blackMarket = !commonOnly && contraband > 0
     ? UPGRADES.filter(u => u.rarity === 'contraband' &&

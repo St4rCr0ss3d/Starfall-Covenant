@@ -269,12 +269,16 @@ bots[1].errors.length = 0;
 // difficulty is host-only, and the whole crew is told what was chosen
 ok('the lobby ships a difficulty and its options',
   bots[0].difficulty === 'normal' &&
-  (bots[0].difficulties || []).some(d => d.id === 'hard'),
+  (bots[0].difficulties || []).map(d => d.id).join('/') === 'easy/normal/hard',
   `${bots[0].difficulty}: ${(bots[0].difficulties || []).map(d => d.id).join('/')}`);
 
 bots[1].send({ t: 'difficulty', v: 'hard' });
 await sleep(200);
 ok('a non-host cannot change the difficulty', bots[1].difficulty === 'normal');
+
+bots[0].send({ t: 'difficulty', v: 'easy' });
+await sleep(200);
+ok('the entire lobby can see when the host selects Easy', bots.every(b => b.difficulty === 'easy'));
 
 bots[0].send({ t: 'difficulty', v: 'hard' });
 await sleep(200);

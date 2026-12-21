@@ -108,7 +108,7 @@ edge they're coming through, and the HUD shows how many are still inbound so you
 longer you have to hold. The sector only ends when the last wave has come *and* gone.
 
 They're the same enemies you know, so everything still works on them: they can be frozen,
-burned, stunned, blocked by an Arc Barrier or cut down by a Lance Volley mid-flight.
+burned, stunned, blocked by an Arc Barrier or marked by a Lancer mid-flight.
 
 ### The enemies
 
@@ -116,8 +116,9 @@ The first few sectors are deliberately plain — grunts and weavers only. Tanks 
 sector 5, support ships from 6, artillery and elites from 10–11, so the wave composition tells
 you roughly how deep you are.
 
-Formations top out at **four rows of ten**. Reinforcements and summons share that 40-enemy
-limit. On normal difficulty, eligible grunts, weavers and splitters have a 28% chance of
+Formations top out at **four rows of ten on Easy** and **five rows of ten on Normal and Hard**.
+Reinforcements and summons share that limit. On Easy and Normal, eligible grunts,
+weavers and splitters have a 28% chance of
 promotion from sector 11, 50% from sector 16 and 72% from sector 21.
 
 Beyond the grunts, weavers, shooters, tanks and elites:
@@ -137,7 +138,7 @@ Beyond the grunts, weavers, shooters, tanks and elites:
   it falls, and then detonates in a blast radius for two hull — catching wingmen and anyone
   else standing in it. It never tracks you, so the counter is simply to walk out of the circle.
   The Preator and the Emperor use the same shells.
-- **Maulers** appear from sector 16. These armored divers have twice a Tank’s base hull.
+- **Maulers** appear from sector 16. These armored divers have 18 base HP.
   They carry no guns and attack by ramming. Sidestep their dives to keep firing at the back row.
 - **Mine Layers** join the back row from sector 18. They can maintain at most two mines at once.
   A mine guides toward a pilot, loses acceleration as it closes, and brakes harder with age
@@ -277,13 +278,12 @@ distinct escort hull of their own.
 | --- | --- | --- |
 | **Scout** | A needle. One of the fastest and frailest, and it phases out for **1.75 seconds** whenever it is clipped — Ghost Protocol as standard, which is what makes three hull points survivable. Pays for it with a little raw damage. Does not dash — it **rift jumps**, and every jump leaves a door the whole crew can follow it through. | **Stasis Wash** — freezes every hostile on screen for 6 seconds (bosses stall for 3) |
 | **Bulwark** | The crew's wall. A slab with heavy shoulders and heavy slugs, and a barrier it holds up for as long as the panels last. | **Arc Barrier** — *held*, not spent. Three panels with their own hull, covering anyone behind them |
-| **Lancer** | A rail gun that wants range and punishes waste. Shots hit harder the further they fly, it cannot manoeuvre while it shoots, and every round that lands stacks the next one. | **Lance Volley** — *every* pilot fires a column-clearing beam |
+| **Lancer** | Rail shots gain damage with distance and consecutive hits. Firing slows the ship to 60% speed. | **Marked for Death** — for 10 seconds, mark targets for the crew and spread the mark with homing fragments. |
 | **Weaver** | One seeking round, a paper hull, and a thread between everything it touches. Its own gun is among the weakest in the fleet; the **web** is what makes it worth flying. | **Snare Field** — Slows enemy fire for 10 seconds. Rounds shrink and disappear after 2 seconds inside the field. |
 | **The Lads** | Not a ship. Five lads flying a V who insist this counts, and somehow the paperwork went through — every hull point is one of them. Fastest hull in the fleet, shortest dodge cooldown, weakest guns. | **Pull the Boys!** — the whole crew snaps back to full strength, untouchable for 1.5s |
 | **Vanguard** | A carrier — the largest ordinary hull in the fleet, and the slowest. Never fires a shot itself. | **Full Sortie** — scrambles the whole bay at once, and puts a fresh escort on every crewmate's wing |
 
-Three of those — Lance Volley, Pull the Boys! and Full Sortie — reach the whole crew, which makes the choice of who flies what a squad decision rather
-than a personal one.
+Marked for Death, Pull the Boys! and Full Sortie benefit the whole crew.
 
 #### Mecha-Man — *secret*
 
@@ -301,11 +301,17 @@ destroyed suit back to reserve. New suits draw from the unused models first.
 Tap **E** to deploy the next suit. Hold **E** to recall the most recently deployed
 suit every 0.4 seconds. Each deployment sends a suit to a random patrol point in
 the bottom half of the arena. It flies a figure eight, circle, horizontal line
-or diagonal line around that fixed point, firing at 41% of your current rate. A suit
-sidesteps bullets, shell blasts and enemies about to hit it, then returns to its patrol.
-It only reads a quarter second ahead, so dense fire can still bring it down. Suits receive
-wingman upgrades and leave both hired escort slots free. A hit destroys an
-unprotected escort, including an unoccupied Mk-44.
+or diagonal line around that fixed point. Each suit fires at **41% of its own
+upgraded fire rate**. All suits share the upgrades you earn during the run.
+Each keeps its own model stats, built-in weapons and temporary effects.
+For example, Mk-1 splits its shots into fragments while Mk-42 fires homing
+rounds. Both credit their kills to you.
+
+Suits read incoming fire 0.20 seconds ahead and sidestep at a base speed of
+160 pixels per second. During patrol, a ready dash modifies the next sidestep.
+Mk-50 can ram enemies and collect pickups for you. Suits leave both hired
+escort slots free. Mk-2's built-in Escort Doctrine boosts your wingmen only
+while you pilot Mk-2. Earned Escort Doctrine always applies.
 
 When your suit breaks, the closest deployed suit flies to your wreck. If it
 reaches you, you take control of that model without spending a crew life. It weaves
@@ -314,24 +320,26 @@ gets shot down, the next closest suit tries. With no deployed suits left, normal
 crew-life and Reliquary rescue rules apply.
 
 **Solar Salvo** spends one **Q** charge. Each suit already deployed fires forward
-for three seconds. Its beam hits every enemy in the column for 250% of current
-damage every quarter second. You keep the charge if no suits are out.
+for three seconds. Its beam hits every enemy in the column for 250% of that
+suit's damage every quarter second. You keep the charge if no suits are out.
 
-Only your occupied model grants its built-in upgrades. The percentages below
-include their effects and multiply your permanent build. Mk-44 has one extra
-point of armor under its Phase Barrier.
+The percentages below include each kit's effects and multiply your permanent
+build. Mk-44 has one extra point of armor under its Phase Barrier, even when
+deployed. A blue ring shows a barrier and an orange ring shows exposed armor.
+Recalling a suit or taking control of it preserves its remaining protection.
+Mk-44 appears 40% larger in combat and keeps the standard suit hitbox.
 
-| Model | Built-in upgrades | Speed | Damage | Fire rate | Size | Velocity | Dash cooldown | Dash distance |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Mk-38 | Missile Pods + Lance Rounds | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
-| Mk-14 | Phantom Protocol | 120% | 75% | 75% | 60% | 100% | 80% | 120% |
-| Mk-1 | Explosive Warhead + Fragmentation Rounds | 75% | 120% | 75% | 100% | 75% | 120% | 100% |
-| Mk-44 | Phase Barrier | 70% | 100% | 80% | 130% | 60% | 120% | 75% |
-| Mk-42 | Locksight Array | 80% | 72% | 72% | 60% | 75% | 100% | 100% |
-| Mk-3 | Frenzy Module | 100% | 90% | 95% | 110% | 90% | 90% | 90% |
-| Mk-50 | Salvage Magnet + Ram Prow | 90% | 90% | 70% | 80% | 90% | 110% | 80% |
-| Mk-2 | Escort Doctrine + Bond Field | 90% | 80% | 80% | 70% | 80% | 110% | 80% |
-| Mk-7 | Burn Tanks + Kinetic Capacitor | 100% | 80% | 80% | 70% | 80% | 80% | 130% |
+| Model | Color | Built-in upgrades | Speed | Damage | Fire rate | Bullet size | Velocity | Dash cooldown | Dash distance |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mk-38 | Blood orange | Missile Pods + Lance Rounds | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
+| Mk-14 | Violet | Phantom Protocol | 120% | 75% | 75% | 60% | 100% | 80% | 120% |
+| Mk-1 | Silver | Explosive Warhead + Fragmentation Rounds | 75% | 120% | 75% | 100% | 75% | 120% | 100% |
+| Mk-44 | Red | Phase Barrier | 70% | 100% | 80% | 130% | 60% | 120% | 75% |
+| Mk-42 | Red | Locksight Array | 80% | 72% | 72% | 60% | 75% | 100% | 100% |
+| Mk-3 | Orange | Frenzy Module | 100% | 90% | 95% | 110% | 90% | 90% | 90% |
+| Mk-50 | Teal | Salvage Magnet + Ram Prow | 90% | 90% | 70% | 80% | 90% | 110% | 80% |
+| Mk-2 | Silver | Escort Doctrine + Bond Field | 90% | 80% | 80% | 70% | 80% | 110% | 80% |
+| Mk-7 | Electric blue | Burn Tanks + Kinetic Capacitor | 100% | 80% | 80% | 70% | 80% | 80% | 130% |
 
 #### The Reliquary — *secret*
 
@@ -559,6 +567,16 @@ whose answer to danger was more hit points. Losing the second barrel paid for bo
 
 #### The Lancer
 
+**Marked for Death.** Press Q to start a 10-second countdown. Your hits put a gold
+reticle on enemies, including bosses. Marked targets fire 40% less often and take
+50% more damage from all sources starting with the next hit. Multiple Lancers
+can mark the same target. The longest remaining timer wins and the effects apply once.
+
+When a marked enemy dies, even to the first hit or a teammate's shot, three homing
+rail fragments seek nearby enemies. Each deals 300% of the marking Lancer's current
+damage and spreads the mark. All marks from that activation expire together.
+Fragments still in flight deal damage after expiry but cannot continue the chain.
+
 Almost none of the Lancer's damage is in its damage stat. Point blank, on a cold streak, it is
 **the weakest gun on the open roster** — 4.7 dps, below even the Lads. Flown properly it is 12.8. Both
 of those are the same ship; the difference is entirely earned, and it is earned two ways at once.
@@ -721,17 +739,22 @@ their repair, and the ordinary rank and file are untouched.
 
 ### Difficulty
 
-The host picks it in the lobby, and it is deliberately narrow. **Hard mode does not inflate a
-single health bar or damage number** — it changes *what you fight*:
+The host chooses the difficulty in the lobby. Normal is the default.
 
-- **The rank and file promote far earlier and far more often.** Heavy ships start filtering into
-  the formations from **sector 4** instead of 11. Hard mode adds 30 percentage points
-  to promotion chances, up to a maximum of 90%.
-- **The escort screen a boss arrives with is elites, not grunts.** That row is the only thing
-  hard mode changes about a boss fight — the boss itself, its health, and everything it summons
-  are all untouched, so the encounter you learned is still the encounter you fight.
+| Difficulty | HP added per sector | Max rows | Max enemies | Promotions begin |
+| --- | ---: | ---: | ---: | ---: |
+| Easy | 0% | 4 | 40 | Sector 11 |
+| Normal | 10% | 5 | 50 | Sector 11 |
+| Hard | 18% | 5 | 50 | Sector 4 |
 
-Everything else is identical: same bosses, same health, same damage, same drops.
+Starting in sector 2, each sector adds the listed percentage of base HP. Tanks start
+at 10 HP, while Bastions and Mine Layers start at 8. In sector 11, a solo pilot
+faces a standard Tank with 10 HP on Easy, 20 on Normal or 28 on Hard.
+
+Bosses and summons use the same sector growth rate. Crew size, boss tiers, and
+contract modifiers still apply where relevant. Splitter children always have 1 HP.
+Hard also adds 30 percentage points to promotion chances, capped at 90%, and
+replaces the standard boss escort screen with Elites.
 
 ### Coopetition
 
@@ -862,7 +885,7 @@ and repair drops more frequent.
 | Evasive Maneuvers | Rare | Wingmen have a 50% chance to take no damage on hit. Reliquary golems get 30%. One copy. |
 | Specialized Capacitor | Rare | Adds one empty ability slot. Bulwark gets three extra barrier health points instead. |
 | On the House | Rare | Each copy makes one random upgrade free on the initial shelf at every Starbase. Up to three copies. |
-| Mothership Shield Projector | Contraband | A wingman protects you from damage while it flies. Escorts can still be hit. Golems and drones cannot power the shield. |
+| Shared Fate | Contraband | After shields, a random wingman takes the entire hit and you gain 0.75 seconds of immunity. Evasive Maneuvers gives them a 50% chance to survive. Deployed Mecha-Man suits count. Golems and drones do not. |
 | Frenzy Module | Rare | A kill grants 15% fire rate for three seconds, up to three stacks. A second copy raises the bonus to 30% per stack. |
 | Taunting Megaphone | Contraband | Enemy fire above your ship drifts toward you. The closest eligible pilot wins if several carry one. One copy per pilot. |
 
@@ -872,7 +895,7 @@ They simply do not appear in your draft or on your shelf until you've earned the
 | Upgrade | Needs first |
 | --- | --- |
 | Locksight Array *(contraband)* | 3 × Seeker Chips |
-| Mothership Shield Projector *(contraband)* | 1 × Escort Doctrine, even for a smuggled offer |
+| Shared Fate *(contraband)* | 1 × Escort Doctrine, even for a smuggled offer |
 | Phantom Protocol *(contraband)* | 2 × Ghost Protocol |
 | Tar Rounds *(contraband)* | 2 × Concussion Rounds |
 | Scrap Protocols | 1 × Salvage Magnet |
@@ -1026,7 +1049,7 @@ without disturbing the simulation; the host role transfers automatically if the 
 npm test
 ```
 
-Five suites, 1,952 checks, no browser required:
+Five suites run without a browser.
 
 - **`test/gametest.js`** — drives the `Game` class at thousands of ticks per second: content
   sanity, formations and dives, support auras, artillery, every boss's signature mechanic
@@ -1200,6 +1223,7 @@ rounds):
 npm run bench          # both
 npm run bench:sim      # server tick cost by sector
 npm run bench:render   # draw calls and blurred passes by tier
+node test/suitbench.js # deployed suit losses against repeatable attack patterns
 ```
 
 `bench:render` counts the work handed to the canvas rather than timing pixels,

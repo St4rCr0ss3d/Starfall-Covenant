@@ -6,6 +6,25 @@ export { WORLD_W, WORLD_H } from './protocol.js';
 const TAU = Math.PI * 2;
 
 export const COLORS = ['#3df5ff', '#ff4dd8', '#8cff4d', '#ffb020'];
+
+// The hangar shows the starting armor. In flight, the model travels with
+// each suit, including when a wingman takes over for a downed pilot.
+const SUIT_STYLES = {
+  'Mk-38': { color: '#ff481f', highlight: '#ff975f', shade: '#b42a1b', scale: 1 },
+  'Mk-42': { color: '#ff2038', highlight: '#ff8892', shade: '#aa0a28', scale: 1 },
+  'Mk-3':  { color: '#ff9600', highlight: '#ffd36a', shade: '#c65400', scale: 1 },
+  'Mk-1':  { color: '#bfc1c5', highlight: '#fffaf1', shade: '#676972', scale: 1 },
+  'Mk-2':  { color: '#d2deec', highlight: '#f5ffff', shade: '#677e99', scale: 1 },
+  'Mk-44': { color: '#ed1223', highlight: '#ff7864', shade: '#870e21', scale: 1.4 },
+  'Mk-14': { color: '#b76aff', highlight: '#e9baff', shade: '#6532ad', scale: 1 },
+  'Mk-50': { color: '#17e1b1', highlight: '#a2ffe4', shade: '#087966', scale: 1 },
+  'Mk-7':  { color: '#368aff', highlight: '#9adfff', shade: '#194cac', scale: 1 },
+};
+
+export function suitStyle(model) {
+  return SUIT_STYLES[model] || SUIT_STYLES['Mk-38'];
+}
+
 //                     grunt      weaver     tank       shooter    elite      boss       minion
 const ENEMY_COLOR = ['#ff5a5a', '#ff9f43', '#c86bff', '#ffe14d', '#ff2fa0', '#ff3860', '#ff8b5a',
   //                 warder     cantor     bastion    praetorian splitter mine layer mauler
@@ -26,7 +45,7 @@ export const SCENE_NAMES = {
 
 const ABILITY_LABEL = {
   freeze: 'STASIS WASH', aegis: 'ARC BARRIER',
-  lance: 'LANCE VOLLEY', weave: 'WEAVE OF LIFE',
+  lance: 'MARKED FOR DEATH', weave: 'WEAVE OF LIFE',
   sunrise: 'SECOND SUNRISE', salvo: 'SOLAR SALVO',
 };
 
@@ -419,6 +438,10 @@ export class Renderer {
         case 'hex': this.burst(e.x, e.y, '#a86bff', 22, 200, 0.7, 3); this.shake = 8; break;
         case 'phase': this.ring(e.x, e.y, c, 70, 0.5); this.burst(e.x, e.y, '#ffffff', 14, 200, 0.5, 2); break;
         case 'chain': this.arc(e.x, e.y, e.x2, e.y2, c); break;
+        case 'fate':
+          this.arc(e.x, e.y, e.x2, e.y2, '#6effdc');
+          this.ring(e.x2, e.y2, '#6effdc', 32, 0.35);
+          break;
         case 'stun': this.ring(e.x, e.y, '#ffe14d', 34, 0.3); break;
         case 'ability': this.ring(e.x, e.y, '#ffd23d', 160, 0.6); this.flash = 0.25; break;
         case 'freeze':
@@ -931,11 +954,11 @@ export class Renderer {
     this.drawWeb(s.wb || []);
     this.drawSnares(s.ps);
     this.drawPickups(s.pk);
-    this.drawBeams(s.bm || []);
     this.drawAuras(s.es);
     this.drawPlayerAuras(s.ps);
     this.drawBullets(s);
     this.drawEnemies(s.es);
+    for (const e of s.es) if (e.marked) this.drawDeathMark(e);
     // the enemy ranks may have spent the frame's allowance; top it back up so
     // a crowded screen never costs you the ability to find your own ship
     this.glowLeft = Math.max(this.glowLeft, this.q.playerGlow);
@@ -1406,26 +1429,35 @@ export class Renderer {
     }
   }
 
-  /** Lance Volley columns — bright, brief, and full height. */
-  drawBeams(list) {
+  drawDeathMark(e) {
     const ctx = this.ctx;
-    for (const [x, c, t] of list) {
-      const col = COLORS[c] || '#3df5ff';
-      const k = Math.max(0, Math.min(1, t / 0.35));
-      const w = 34 * k;
-      ctx.save();
-      ctx.globalAlpha = 0.25 + 0.55 * k;
-      const g = ctx.createLinearGradient(x - w, 0, x + w, 0);
-      g.addColorStop(0, 'rgba(255,255,255,0)');
-      g.addColorStop(0.5, col);
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(x - w, 0, w * 2, WORLD_H);
-      ctx.globalAlpha = 0.9 * k;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x - 3 * k, 0, 6 * k, WORLD_H);
-      ctx.restore();
+    const r = e.r + (e.b ? 13 : 5) + 1.5 * Math.sin(this.t * 6);
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.moveTo(r - 4, 0); ctx.lineTo(r + 5, 0);
+      ctx.moveTo(r * Math.cos(0.36), -r * Math.sin(0.36));
+      ctx.arc(0, 0, r, -0.36, 0.36);
     }
+    ctx.lineWidth = 4; ctx.strokeStyle = '#361b10'; ctx.stroke();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#ffdb63'; ctx.stroke();
+    ctx.restore();
+  }
+
+  drawRailShard([x, y, , , vx, vy]) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(vy, vx));
+    ctx.fillStyle = '#ffcf45';
+    tracePoly(ctx, [[-24, 0], [-3, -4], [8, 0], [-3, 4]]);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-10, -1, 15, 2);
+    ctx.restore();
   }
 
   drawPickups(list) {
@@ -1471,7 +1503,8 @@ export class Renderer {
     if (s.pb.length) {
       const byCol = new Map();
       for (const b of s.pb) {
-        if (b[6]) { this.drawMissile(b); continue; }
+        if (b[6] === 2) { this.drawRailShard(b); continue; }
+        if (b[6] === 1) { this.drawMissile(b); continue; }
         const c = b[3] | 0;
         (byCol.get(c) || byCol.set(c, []).get(c)).push(b);
       }
@@ -1489,8 +1522,8 @@ export class Renderer {
       ctx.shadowBlur = 0;
       ctx.fillStyle = '#fff';
       ctx.beginPath();
-      for (const [x, y, r, , , , missile] of s.pb) {
-        if (missile) continue;
+      for (const [x, y, r, , , , kind] of s.pb) {
+        if (kind) continue;
         ctx.moveTo(x + r * 0.26, y);
         ctx.ellipse(x, y, r * 0.26, r * 0.9, 0, 0, TAU);
       }
@@ -1926,20 +1959,21 @@ export class Renderer {
     ctx.clip();
   }
 
-  drawFlightArmor(dashBoost) {
+  drawFlightArmor(dashBoost, style = suitStyle('Mk-38')) {
     const ctx = this.ctx;
     const plate = (color, points) => {
       ctx.fillStyle = color;
       tracePoly(ctx, points);
       ctx.fill();
     };
-    const orange = '#ff481f', dark = '#170f22', highlight = '#ff975f';
+    const { color, highlight, shade } = style;
+    const dark = '#170f22';
     const jet = 8 + 2 * Math.sin(this.t * 36) + dashBoost;
     ctx.save();
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = orange;
+    ctx.strokeStyle = color;
     ctx.lineWidth = 1.6;
-    ctx.shadowColor = orange;
+    ctx.shadowColor = color;
     ctx.shadowBlur = 9;
     plate(dark, HULLS.mecha.body);
     ctx.stroke();
@@ -1948,24 +1982,24 @@ export class Renderer {
       ctx.save();
       ctx.scale(side, 1);
       // Boot jets and smaller steering jets on the gauntlets.
-      plate(orange, [[2,18],[8,18],[5,19 + jet]]);
+      plate(color, [[2,18],[8,18],[5,19 + jet]]);
       plate('#fff4cb', [[3,18],[7,18],[5,19 + jet * .65]]);
       plate('#69f6ff', [[12,7],[16,7],[15,8 + jet * .5]]);
       // Shoulder cap, gauntlet, thigh and split greave.
-      plate(orange, [[6,-12],[11,-14],[14,-9],[12,-6],[8,-7]]);
+      plate(color, [[6,-12],[11,-14],[14,-9],[12,-6],[8,-7]]);
       plate(highlight, [[6,-12],[11,-14],[13,-10],[10,-11]]);
-      plate(orange, [[10,-2],[14,-4],[17,1],[16,6],[12,6],[10,2]]);
+      plate(color, [[10,-2],[14,-4],[17,1],[16,6],[12,6],[10,2]]);
       plate(highlight, [[11,-2],[14,-3],[16,0],[12,1]]);
-      plate('#c93119', [[1,4],[6,3],[8,9],[3,10]]);
-      plate(orange, [[3,11],[8,10],[8,17],[3,17]]);
+      plate(shade, [[1,4],[6,3],[8,9],[3,10]]);
+      plate(color, [[3,11],[8,10],[8,17],[3,17]]);
       plate(highlight, [[3,11],[8,10],[7,13],[4,13]]);
       ctx.restore();
     }
     // Plated breastplate with a bright chevron, beneath a wraparound visor.
-    plate('#b42a1b', [[-6,-2],[6,-2],[5,4],[0,6],[-5,4]]);
-    plate(orange, [[-9,-9],[0,-7],[9,-9],[7,-3],[0,2],[-7,-3]]);
+    plate(shade, [[-6,-2],[6,-2],[5,4],[0,6],[-5,4]]);
+    plate(color, [[-9,-9],[0,-7],[9,-9],[7,-3],[0,2],[-7,-3]]);
     plate('#fff2cf', [[-7,-7],[0,-4],[7,-7],[5,-4],[0,-1],[-5,-4]]);
-    plate(orange, [[-6,-17],[-4,-21],[4,-21],[6,-17],[5,-12],[0,-9],[-5,-12]]);
+    plate(color, [[-6,-17],[-4,-21],[4,-21],[6,-17],[5,-12],[0,-9],[-5,-12]]);
     plate(highlight, [[-5,-18],[-3,-21],[4,-21],[1,-19]]);
     plate(dark, [[-6,-17],[6,-17],[5,-13],[0,-11],[-5,-13]]);
     plate('#85fcff', [[-5,-16],[5,-16],[4,-14],[0,-13],[-4,-14]]);
@@ -2203,10 +2237,20 @@ export class Renderer {
     ctx.shadowBlur = 0;
   }
 
+  drawSuit(style, dashBoost = 0) {
+    const scale = style.scale * SQUAD_SHIP_W / (2 * hullHalfWidth('mecha'));
+    this.ctx.save();
+    this.ctx.scale(scale, scale);
+    this.drawFlightArmor(dashBoost, style);
+    this.ctx.restore();
+  }
+
   drawSuitWing(p, local) {
     const ctx = this.ctx;
-    for (const [, x, y, phased, model, laser] of p.wg || []) {
+    for (const [, x, y, phased, model, laser, shield, armor] of p.wg || []) {
       if (!model) continue;
+      const style = suitStyle(model);
+      const radius = 12 * style.scale;
       ctx.save();
       ctx.translate(x, y);
       if (laser) {
@@ -2218,16 +2262,21 @@ export class Renderer {
         ctx.fillStyle = '#fff4c8';
         ctx.fillRect(-1.5, -y, 3, y);
       }
+      if (shield || armor) {
+        ctx.strokeStyle = shield ? '#6eeaff' : '#ffb767';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       if (local) {
         ctx.font = 'bold 9px monospace';
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffaa79';
-        ctx.fillText(model, 0, 20);
+        ctx.fillStyle = p.fate ? '#6effdc' : style.highlight;
+        ctx.fillText(model, 0, radius + 8);
       }
       if (phased) ctx.globalAlpha = 0.58;
-      const scale = SQUAD_SHIP_W / (2 * hullHalfWidth('mecha'));
-      ctx.scale(scale, scale);
-      this.drawHull('mecha', '#ff481f');
+      this.drawSuit(style);
       ctx.restore();
     }
   }
@@ -2245,8 +2294,9 @@ export class Renderer {
         }
         continue;
       }
+      const suit = p.suits && suitStyle(p.suits.model);
       const col = p.s === 'reliquary' ? '#a86bff'
-        : p.s === 'mecha' ? '#ff481f'
+        : suit ? suit.color
         : p.s === 'lastlight' ? '#efff32' : (COLORS[p.c] || '#3df5ff');
       const blink = p.iv && Math.floor(this.t * 22) % 2 === 0;
 
@@ -2289,13 +2339,7 @@ export class Renderer {
       }
 
       if (p.sq) this.drawSquadron(p, col);
-      else if (p.suits) {
-        ctx.save();
-        const scale = SQUAD_SHIP_W / (2 * hullHalfWidth('mecha'));
-        ctx.scale(scale, scale);
-        this.drawHull('mecha', col, p.d ? 22 : 0);
-        ctx.restore();
-      }
+      else if (suit) this.drawSuit(suit, p.d ? 22 : 0);
       else if (p.s === 'lastlight') {
         this.drawLastLightShield(p);
         this.drawLastLight(p, col, p.d ? 22 : 0);
@@ -2373,16 +2417,6 @@ export class Renderer {
         ctx.beginPath(); ctx.arc(0, 0, 3, 0, TAU); ctx.fill();
         ctx.restore();
       }
-      if (p.projected) {
-        const reach = p.s === 'lastlight' ? 76 : p.sq ? squadReach(p.h) + 9 : 33;
-        ctx.save();
-        ctx.strokeStyle = '#6effdc'; ctx.lineWidth = 2;
-        ctx.fillStyle = 'rgba(69,255,208,.08)';
-        ctx.setLineDash([10, 4]); ctx.lineDashOffset = -this.t * 22;
-        ctx.beginPath(); ctx.arc(0, 0, reach, 0, TAU); ctx.fill(); ctx.stroke();
-        ctx.restore();
-      }
-
       // shield ring
       if (p.sh > 0) {
         ctx.strokeStyle = `rgba(159,232,255,${0.35 + 0.25 * Math.sin(this.t * 4)})`;
@@ -2403,7 +2437,7 @@ export class Renderer {
         ctx.translate(wx, wy);
         // phased escorts flicker like the pilot does
         ctx.globalAlpha = wiv && Math.floor(this.t * 22) % 2 === 0 ? 0.3 : 0.9;
-        ctx.strokeStyle = p.projected ? '#6effdc' : col; ctx.lineWidth = p.projected ? 2 : 1;
+        ctx.strokeStyle = p.fate ? '#6effdc' : col; ctx.lineWidth = p.fate ? 2 : 1;
         ctx.setLineDash([3, 4]);
         ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(p.x - wx, p.y - wy); ctx.stroke();
         ctx.setLineDash([]);
@@ -2584,12 +2618,13 @@ export class Renderer {
 
       if (me.ab) {
         if (me.suits) {
-          ctx.fillStyle = '#ff8651';
+          ctx.fillStyle = suitStyle(me.suits.model).highlight;
           ctx.fillText(`${me.suits.model} · ${me.suits.flying} OUT · ${me.suits.reserve} READY [E]`, 20, WORLD_H - 74);
         }
         const has = me.ch > 0 && (!me.suits || me.suits.flying > 0);
-        ctx.fillStyle = has ? '#ffd23d' : '#44586e';
-        ctx.fillText(`${ABILITY_LABEL[me.ab] || 'ABILITY'} [Q]`, 20, WORLD_H - 38);
+        ctx.fillStyle = has || me.markT ? '#ffd23d' : '#44586e';
+        const status = me.markT ? `${me.markT.toFixed(1)}s` : '[Q]';
+        ctx.fillText(`${ABILITY_LABEL[me.ab] || 'ABILITY'} ${status}`, 20, WORLD_H - 38);
         for (let i = 0; i < (me.chMax ?? 3); i++) {
           const cx = 24 + i * 16, cy = WORLD_H - 54;
           ctx.beginPath();

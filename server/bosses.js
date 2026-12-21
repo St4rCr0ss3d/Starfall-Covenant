@@ -256,7 +256,7 @@ const warden = {
   id: BOSS.WARDEN,
   baseHp: 150, radius: 66, hpPerTier: 0.5,
 
-  step(g, b, dt, alive) {
+  step(g, b, dt, alive, fireDt = dt) {
     b.t += dt;
     if (b.state === 'entering') return enter(b, dt);
 
@@ -272,7 +272,7 @@ const warden = {
     // a long cooldown, so breaking the shield buys a real window to hurt it.
     if (b.tier >= 2) aegisTick(g, b, dt, 5 + b.phase);
 
-    b.atkT -= dt;
+    b.atkT -= fireDt;
     if (b.atkT > 0 || !alive.length) return;
     const spd = 280 + g.level * 5;
 
@@ -314,7 +314,7 @@ const preator = {
     b.chargeT = 0;
   },
 
-  step(g, b, dt, alive) {
+  step(g, b, dt, alive, fireDt = dt) {
     b.t += dt;
     if (b.state === 'entering') return enter(b, dt);
 
@@ -343,7 +343,7 @@ const preator = {
     sway(g, b, dt, { rate: b.enraged ? 1.5 : 0.8, amp: 0.26, bob: 22 });
     b.spin += dt * 0.9;
 
-    b.atkT -= dt;
+    b.atkT -= fireDt;
     if (b.atkT > 0 || !alive.length) return;
     const spd = 250 + g.level * 5;
 
@@ -400,7 +400,7 @@ const vizier = {
 
   spawn(g, b) { b.cloak = 0; b.trickT = 4; },
 
-  step(g, b, dt, alive) {
+  step(g, b, dt, alive, fireDt = dt) {
     b.t += dt;
     if (b.state === 'entering') return enter(b, dt);
 
@@ -433,7 +433,7 @@ const vizier = {
       else ATK.blink(g, b, { cloak: 0.6 });
     }
 
-    b.atkT -= dt;
+    b.atkT -= fireDt;
     if (b.atkT > 0 || !alive.length) return;
     const spd = 270 + g.level * 4;
 
@@ -469,7 +469,7 @@ const emperor = {
     b.decreeT = STARFALL_EVERY * 0.5;   // the first one lands mid-way into phase 1
   },
 
-  step(g, b, dt, alive) {
+  step(g, b, dt, alive, fireDt = dt) {
     b.t += dt;
     if (b.state === 'entering') return enter(b, dt);
 
@@ -482,7 +482,7 @@ const emperor = {
     // safe stretch of fight.
     if (b.decree) {
       const d = b.decree;
-      d.t -= dt;
+      d.t -= fireDt;
       if (d.t <= 0) {
         ATK.starfallWave(g, b, d);
         d.a += d.turn;
@@ -491,7 +491,7 @@ const emperor = {
         if (d.left <= 0) b.decree = null;
       }
     } else {
-      b.decreeT = (b.decreeT ?? STARFALL_EVERY * 0.5) - dt;
+      b.decreeT = (b.decreeT ?? STARFALL_EVERY * 0.5) - fireDt;
       if (b.decreeT <= 0 && b.state !== 'entering') {
         b.decreeT = STARFALL_EVERY - b.phase * 1.5;
         ATK.starfall(g, b, { waves: 3 + b.phase + (ascended ? 1 : 0), spd: 280 + g.level * 3 });
@@ -562,7 +562,7 @@ const emperor = {
 
     aegisTick(g, b, dt, 4 + b.phase, e => !e.praetorian);
 
-    b.atkT -= dt;
+    b.atkT -= fireDt;
     if (b.atkT > 0 || !alive.length) return;
     const spd = 300 + g.level * 4;
     const kit = b.kits.includes('all') ? pick(g, ['warden', 'preator', 'vizier']) : b.kits[b.kits.length - 1];

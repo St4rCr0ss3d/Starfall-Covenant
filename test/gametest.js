@@ -558,7 +558,8 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
   ok('Cantors appear in the back rows', seen.has(ENEMY_KIND.CANTOR));
   ok('Bastion artillery shows up in later sectors', seen.has(ENEMY_KIND.BASTION));
   ok('Splitters join the early formation roster', seen.has(ENEMY_KIND.SPLITTER));
-  ok('Mine Layers join the late ranged roster', seen.has(ENEMY_KIND.MINE_LAYER));
+  // A single run can miss both eligible formations before the sector 20 boss.
+  const mineRows = new Set();
 
   // --- the rank and file thin out with depth ------------------------------
   const lowTierShare = sector => {
@@ -600,6 +601,7 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
       gg.level = lv;
       gg.spawnLevel(lv);
       for (const e of gg.enemies) {
+        if (e.kind === ENEMY_KIND.MINE_LAYER) mineRows.add(e.slotRow);
         if (earliest[e.kind] === undefined || lv < earliest[e.kind]) earliest[e.kind] = lv;
       }
     }
@@ -612,25 +614,33 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
     `tank ${first(ENEMY_KIND.TANK)}, elite ${first(ENEMY_KIND.ELITE)}, bastion ${first(ENEMY_KIND.BASTION)}, support ${Math.min(first(ENEMY_KIND.WARDER), first(ENEMY_KIND.CANTOR))}`);
   ok('Splitters first appear in sector 3', first(ENEMY_KIND.SPLITTER) === 3);
   ok('Mine Layers hold off until sector 18', first(ENEMY_KIND.MINE_LAYER) === 18);
+  ok('Mine Layers only join the back row', mineRows.size === 1 && mineRows.has(0));
   ok('Maulers arrive in sector 16 as armored melee divers',
     first(ENEMY_KIND.MAULER) === 16 && ARCHETYPES[ENEMY_KIND.MAULER].fire === 0 &&
     ARCHETYPES[ENEMY_KIND.MAULER].hp > ARCHETYPES[ENEMY_KIND.TANK].hp &&
     ARCHETYPES[ENEMY_KIND.MAULER].dive > ARCHETYPES[ENEMY_KIND.GRUNT].dive);
-  ok('four rows cap the formation and reinforcements wait for space', (() => {
-    const gg = makeGame(1);
+  ok('Tanks have 10 base HP, Bastions and Mine Layers have 8',
+    ARCHETYPES[ENEMY_KIND.TANK].hp === 10 && ARCHETYPES[ENEMY_KIND.BASTION].hp === 8 &&
+    ARCHETYPES[ENEMY_KIND.MINE_LAYER].hp === 8);
+  for (const [difficulty, rows] of [['easy', 4], ['normal', 5], ['hard', 5]]) {
+    const gg = new Game({ seed: 12345, difficulty });
+    gg.addPlayer(1, 'Pilot', 'scout', {}, 0);
     gg.startRun(); gg.level = 24; gg.ambush = false; gg.anomaly = null;
     gg.spawnLevel(24);
-    if (gg.enemies.length !== 40 || gg.enemies.some(e => e.slotRow >= 4)) return false;
-    gg.spawnMinion(gg.enemies[0]);
+    const cap = rows * 10;
+    ok(difficulty + ' formation cap is ' + rows + ' rows of ten',
+      gg.enemies.length === cap && new Set(gg.enemies.map(e => e.slotRow)).size === rows &&
+      gg.spawnMinion(gg.enemies[0]) === null);
     gg.buildGauntlet(24, 1, 1);
     const n = gg.spawnQueue.length;
     gg.sectorT = 10;
     gg.stepSpawnQueue(DT);
-    if (gg.enemies.length !== 40 || gg.spawnQueue.length !== n) return false;
+    ok(difficulty + ' reinforcements wait at the formation cap',
+      gg.enemies.length === cap && gg.spawnQueue.length === n);
     gg.enemies.pop();
     gg.stepSpawnQueue(DT);
-    return gg.enemies.length === 40 && gg.spawnQueue.length === n - 1;
-  })());
+    ok(difficulty + ' fills one vacated berth', gg.enemies.length === cap && gg.spawnQueue.length === n - 1);
+  }
   ok('supports hold off until the run has settled',
     Math.min(first(ENEMY_KIND.WARDER), first(ENEMY_KIND.CANTOR)) >= 6);
   ok('elites are a late-run threat, not a mid-run one', first(ENEMY_KIND.ELITE) >= 10);
@@ -2527,7 +2537,8 @@ function rollOffersHas(player, risky) {
   ok('each boss is meaningfully tougher than the last',
     preator15 > warden5 * 4 && vizier25 > preator15 * 1.5 && emperor26 > vizier25 * 1.5,
     `warden ${warden5}, preator ${preator15}, vizier ${vizier25}, emperor ${emperor26}`);
-  ok('the Emperor is a genuine wall', emperor26 > 12000, `${emperor26} hp`);
+  ok('the Emperor gets 25 increments of Normal HP growth for three pilots',
+    emperor26 === Math.round(BOSSES.emperor.baseHp * 3.5 * 1.6), `${emperor26} hp`);
   ok('the later bosses carry far more health at the base',
     BOSSES.preator.baseHp > 400 && BOSSES.vizier.baseHp > 500 && BOSSES.emperor.baseHp > 1500,
     `preator ${BOSSES.preator.baseHp}, vizier ${BOSSES.vizier.baseHp}, emperor ${BOSSES.emperor.baseHp}`);
@@ -2865,45 +2876,93 @@ function rollOffersHas(player, risky) {
     })());
   }
 
-  // LANCER — Lance Volley
+  // LANCER — Marked for Death
   {
     ok('the Lancer no longer launches with a drone', baseStats('lancer').drones === 0);
-
-    // the beam hits appreciably harder than the old formula
-    const beamDamage = () => {
-      const [g, p] = armed('lancer');
-      g.enemies.length = 0;
-      g.spawnFormationEnemy(ENEMY_KIND.TANK, 0, 0, 1, 1, 1, 0);
-      const e = g.enemies[0];
-      e.state = 'formation'; e.t = 1; e.x = p.x; e.y = 200; e.hp = 1e6; e.maxHp = 1e6;
-      const before = e.hp;
-      g.useAbility(1);
-      return before - e.hp;
-    };
-    const dealt = beamDamage();
-    const oldFormula = 14 + baseStats('lancer').damage * 6;
-    ok('Lance Volley hits 20% harder than it used to',
-      Math.abs(dealt - oldFormula * 1.2) < 0.01,
-      `${dealt.toFixed(1)} vs ${oldFormula.toFixed(1)} before`);
-
     const [g, p] = armed('lancer', 2);
-    const b = g.players.get(2);
-    b.x = p.x + 400;
+    const ally = g.players.get(2);
     g.enemies.length = 0;
-    for (const [x, tag] of [[p.x, 'mine'], [b.x, 'ally'], [p.x + 200, 'gap']]) {
+    g.diveTimer = 100;
+    const tank = x => {
       g.spawnFormationEnemy(ENEMY_KIND.TANK, 0, 0, 1, 1, 1, 0);
-      const e = g.enemies[g.enemies.length - 1];
-      e.state = 'formation'; e.t = 1; e.x = x; e.y = 200; e.hp = 400; e.maxHp = 400; e.tag = tag;
-    }
-    const before = g.enemies.map(e => e.hp);
-    g.useAbility(1);
-    const after = g.enemies.map(e => e.hp);
-    ok('Lance Volley fires a beam from every pilot', g.beams.length === 2);
-    ok('it guts whatever is in those columns',
-      after[0] < before[0] && after[1] < before[1], `${before[0]}→${after[0]}, ${before[1]}→${after[1]}`);
-    ok('and misses anything outside them', after[2] === before[2]);
-    ok('the beams fade on their own',
-      (() => { for (let i = 0; i < 40; i++) g.stepCombat(DT); return g.beams.length === 0; })());
+      return Object.assign(g.enemies.at(-1), {
+        state: 'formation', x, sx: x, y: 200, sy: 200, hp: 100, maxHp: 100, fireT: 5, t: 0,
+      });
+    };
+    const target = tank(400), spare = tank(600);
+    p.charges = 2;
+    ok('Marked for Death lasts 10s and blocks a second charge while active',
+      g.useAbility(p.id) && !g.useAbility(p.id) && p.charges === 1 &&
+      g.snapshot().ps[0].markT === 10 && target.hp === 100);
+    g.hurtEnemy(spare, 2, ally, spare);
+    g.hurtEnemy(spare, 2, p, { fragment: true });
+    ok('neither a teammate nor ordinary fragmentation rounds can apply the mark', spare.markedBy == null);
+    spare.invulnT = 1;
+    g.hurtEnemy(spare, 1, p, spare);
+    ok('an invulnerable enemy cannot be marked', spare.markedBy == null);
+    spare.invulnT = 0;
+    g.hurtEnemy(target, 4, p, target);
+    g.hurtEnemy(target, 10, ally, target);
+    g.hurtEnemy(target, 2, null, target);
+    ok('a death mark boosts crew and environmental damage by 50% and appears in snapshots',
+      target.hp === 78 && target.markedBy === p.id && (g.snapshot().es[0].q & EF.MARKED));
+    target.burnT = 2; target.burnD = 4;
+    g.stepEnemies(0.5);
+    ok('marked enemies take amplified burn and fire 40% slower without slowing movement',
+      target.hp === 75 && target.fireT === 4.7 && spare.fireT === 4.5 && target.t === spare.t);
+    const boss = g.spawnBoss('warden', 1, 1, 1);
+    boss.state = 'fight'; boss.y = 130; boss.atkT = 2;
+    g.hurtEnemy(boss, 1, p, boss);
+    g.stepEnemies(0.5);
+    ok('marked bosses slow attacks independently of movement', boss.atkT === 1.7 && boss.t === 0.5);
+    g.stepPlayers(10, false);
+    ok('the mark expires on every target at the end of the ability',
+      !g.snapshot().ps[0].markT && g.enemies.every(e => e.markedBy == null));
+    g.useAbility(p.id);
+    g.stepPlayers(2, false);
+    g.useAbility(ally.id);
+    g.hurtEnemy(target, 1, ally, target);
+    g.hurtEnemy(target, 2, p, target);
+    g.stepPlayers(8, false);
+    ok('overlapping death marks use the longer timer without stacking damage',
+      target.markedBy === ally.id && target.hp === 68);
+    g.removePlayer(ally.id);
+    ok('disconnecting clears the departing Lancer mark', target.markedBy == null);
+  }
+  {
+    const [g, p] = armed('lancer', 2);
+    const ally = g.players.get(2);
+    g.enemies.length = 0;
+    const targets = [300, 500, 700, 900].map(x => {
+      g.spawnFormationEnemy(ENEMY_KIND.TANK, 0, 0, 1, 1, 1, 0);
+      return Object.assign(g.enemies.at(-1), { state: 'formation', x, y: 200, hp: 50, maxHp: 50 });
+    });
+    const [a, b, c] = targets;
+    g.useAbility(p.id);
+    g.hurtEnemy(a, 1, p, a);
+    p.stats.damage = 4;
+    p.stats.burn = 1;
+    if (g.hurtEnemy(a, 100, ally, a)) g.removeBulletKill(a, ally);
+    ok('teammate kills release three rail shards using the marking Lancer’s current damage',
+      ally.kills === 1 && p.kills === 0 && g.pbullets.length === 3 &&
+      g.pbullets.every(s => s.railShard && s.owner === p.id && s.dmg === 12 && s.homing > 0) &&
+      new Set(g.pbullets.map(s => s.targetId)).size === 3 && g.snapshot().pb.every(s => s[6] === 2));
+    g.pbullets = g.pbullets.filter(s => s.targetId === b.id);
+    b.y += 80;
+    for (let n = 0; n < 30 && g.pbullets.length; n++) { g.stepBullets(DT); g.collide(); }
+    ok('a homing rail shard spreads the mark without on-hit upgrades or streak changes',
+      b.hp === 38 && b.markedBy === p.id && !b.burnT && !p.streak);
+    if (g.hurtEnemy(b, 100, ally, b)) g.removeBulletKill(b, ally);
+    ok('a kill on a fragment-marked target continues the chain', g.pbullets.length === 3);
+    g.pbullets.length = 0;
+    if (g.hurtEnemy(c, 100, p, c)) g.removeBulletKill(c, p);
+    ok('even a lethal opening hit releases three rail shards', g.pbullets.length === 3);
+    g.stepPlayers(10, false);
+    const last = targets[3];
+    for (const s of g.pbullets) { s.x = last.x; s.y = last.y; }
+    g.collide();
+    ok('late rail shards still hit but cannot restart an expired mark',
+      last.hp === 14 && last.markedBy == null && !g.pbullets.length);
   }
 
   // WEAVER — the Snare Field
@@ -3322,14 +3381,12 @@ function rollOffersHas(player, risky) {
     ok('sector 25 fields two Viziers', viz.length === 2);
     ok('they start apart', Math.abs(viz[0].x - viz[1].x) > 300,
       `${Math.round(Math.abs(viz[0].x - viz[1].x))}px apart`);
-    ok('each is individually weaker than a lone boss would be', (() => {
-      // derived from the twin discount rather than a literal: a pair is spawned
-      // at 62% each, so one of them must come in well under a solo encounter
-      const solo = viz[0].maxHp / 0.62;
-      return viz[0].maxHp < solo * 0.7;
-    })(), `${viz[0].maxHp} hp each, against ${Math.round(viz[0].maxHp / 0.62)} for a lone one`);
-    ok('but together they are the toughest fight before the throne',
-      viz[0].maxHp + viz[1].maxHp > 4500);
+    const solo = BOSSES.vizier.baseHp * 3.4 * 1.6;
+    ok('each Vizier receives 62% of the scaled encounter HP',
+      viz.every(e => e.maxHp === Math.round(solo * 0.62)), `${viz[0].maxHp} hp each`);
+    const previous = jumpTo(makeGame(3), 20, { buff: false }).enemies.find(e => e.isBoss);
+    ok('the twins together outlast the preceding boss',
+      viz[0].maxHp + viz[1].maxHp > previous.maxHp);
 
     // --- the sabotage ring ---
     {
@@ -3430,6 +3487,7 @@ function rollOffersHas(player, risky) {
     g.phase = PHASE.COMBAT;
     const b = g.enemies.find(e => e.isBoss);
     ok('the Emperor starts in its first stage', b.stage === 1);
+    const firstBar = b.maxHp;
 
     b.hp = 1;
     const dead = g.hurtEnemy(b, 99999, g.players.get(1), b);
@@ -3439,7 +3497,8 @@ function rollOffersHas(player, risky) {
     ok('it is briefly impervious while transforming', g.damageScale(b) === 0);
     ok('the bar relabels for the second stage',
       /ASCENDANT/.test(g.bossBar(b).n) && g.bossBar(b).as === 1, g.bossBar(b).n);
-    ok('the second bar is a real fight, not a sliver', b.maxHp > 10000, `${b.maxHp} hp`);
+    ok('the second bar keeps 90% of scaled first-stage HP',
+      b.maxHp === Math.round(firstBar * 0.9), `${b.maxHp} hp`);
     ok('it has every kit from the outset', b.kits.includes('all'));
 
     fight(g, 4);
@@ -4172,7 +4231,33 @@ function rollOffersHas(player, risky) {
 
 // --- 21. difficulty, the Scout's rework, contraband payouts and the tip -----
 {
-  // hard mode changes what you fight, never how much health it has
+  // HP growth is additive from sector one. Crew size multiplies the result.
+  for (const [difficulty, rate] of [['easy', 0], ['normal', 0.10], ['hard', 0.18]]) {
+    const g = new Game({ seed: 5, difficulty });
+    g.addPlayer(1, 'A', 'scout', {}, 0);
+    g.startRun();
+    const atBase = g.enemies.every(e => e.maxHp === ARCHETYPES[e.kind].hp);
+    g.level = 21; g.ambush = false; g.anomaly = null;
+    g.spawnLevel(21);
+    const scale = 1 + 20 * rate;
+    ok(difficulty + ' HP growth starts after sector one and scales linearly',
+      atBase && g.enemies.length > 0 &&
+      g.enemies.every(e => e.maxHp === Math.round(ARCHETYPES[e.kind].hp * scale)));
+    g.addPlayer(2, 'B', 'scout', {}, 1);
+    g.spawnLevel(21);
+    ok(difficulty + ' sector scaling keeps the multiplayer multiplier',
+      g.enemies.every(e => e.maxHp === Math.round(ARCHETYPES[e.kind].hp * (scale * 1.3))));
+    g.enemies.length = 0;
+    g.ambushBurst(3);
+    ok(difficulty + ' sector scaling applies to the Emperor’s reinforcements',
+      g.enemies.length === 3 && g.enemies.every(e => e.maxHp === Math.round(ARCHETYPES[e.kind].hp * (scale * 1.3))));
+    const boss = { id: 999, x: 640, y: 200 };
+    ok(difficulty + ' summoned HP follows sector scaling and Splitter children stay at one HP',
+      g.spawnMinion(boss).hp === Math.round(scale) && g.spawnMinion(boss, { orbit: true }).hp === Math.round(scale * 3) &&
+      g.spawnMinion(boss, { weak: true }).hp === 1 &&
+      g.spawnPraetorian(boss, 0, 1).hp === Math.round(ARCHETYPES[ENEMY_KIND.PRAETORIAN].hp * (scale * 1.3)));
+  }
+
   const at = (id, n) => {
     const g = new Game({ seed: 99, difficulty: id });
     g.addPlayer(1, 'A', 'scout', {}, 0);
@@ -4186,7 +4271,7 @@ function rollOffersHas(player, risky) {
     return 1 - (counts[ENEMY_KIND.GRUNT] || 0) / total;   // share promoted
   };
 
-  ok('normal keeps the early sectors light', at('normal', 6) === 0 && at('normal', 10) === 0);
+  ok('easy and normal keep the early sectors light', at('easy', 10) === 0 && at('normal', 10) === 0);
   ok('hard puts heavy ships in from sector 4',
     at('hard', 4) > 0.2, `${(at('hard', 4) * 100).toFixed(0)}% promoted at sector 6`);
   ok('and leans on them far harder later',
@@ -4206,20 +4291,8 @@ function rollOffersHas(player, risky) {
       const b = { id: 999, x: 640, y: 200 };
       return [0, 1, 2].map(i => g.spawnMinion(b, { index: i, count: 3 }).kind);
     };
-    // a boss's own kit is its own — only the escort row it arrives with changes
-    ok('a boss summons the same minions on either difficulty',
-      guardKinds('normal').every(k => k === ENEMY_KIND.MINION) &&
-      guardKinds('hard').every(k => k === ENEMY_KIND.MINION));
-    ok('and they are identical, hit point for hit point', (() => {
-      const spawn = id => {
-        const g = new Game({ seed: 5, difficulty: id });
-        g.addPlayer(1, 'A', 'scout', {}, 0);
-        jumpTo(g, 5, { buff: false });
-        return g.spawnMinion({ id: 9, x: 640, y: 200 }, {});
-      };
-      const n = spawn('normal'), h = spawn('hard');
-      return n.kind === h.kind && n.hp === h.hp && n.fireRate === h.fireRate;
-    })());
+    ok('a boss summons the same minion type on every difficulty',
+      ['easy', 'normal', 'hard'].every(id => guardKinds(id).every(k => k === ENEMY_KIND.MINION)));
 
     // --- summons pay nothing ---
     // The Warden, the Vizier and the Emperor can all summon for as long as the
@@ -4282,14 +4355,14 @@ function rollOffersHas(player, risky) {
       escort('hard').length === escort('normal').length &&
       escort('hard').every(k => k === ENEMY_KIND.ELITE),
       escort('hard').join(','));
-    ok('hard mode never simply inflates the boss itself', (() => {
+    ok('the Warden uses the selected sector scaling in sector five', (() => {
       const bossHp = id => {
         const g = new Game({ seed: 3, difficulty: id });
         g.addPlayer(1, 'A', 'scout', {}, 0);
         jumpTo(g, 5, { buff: false });
         return g.enemies.find(e => e.isBoss)?.maxHp;
       };
-      return bossHp('hard') === bossHp('normal');
+      return bossHp('easy') === 150 && bossHp('normal') === 210 && bossHp('hard') === 258;
     })());
   }
 
@@ -7106,15 +7179,18 @@ function rollOffersHas(player, risky) {
     g.spawnEnemyBullet(target.x, target.y, 0, 0);
     g.collide();
   };
-  fire(p, 1);
-  ok('the projector protects the hull without phasing its escorts',
-    p.hp === hp && !g.wingImmune(p, w) && g.snapshot().ps[0].projected);
+  fire(p, 0.499);
+  const redirected = g.snapshot();
+  ok('Shared Fate redirects a bullet, allowing the wingman to evade',
+    p.hp === hp && p.wing[0] === w && redirected.ps[0].fate && p.invuln === 45 &&
+    redirected.ev.some(e => e.t === 'fate' && e.x2 === w.x && e.y2 === w.y));
+  g.stepPlayers(0.75, false);
   fire(w, 0.499);
   ok('an evasive escort survives below the 50% threshold',
     p.wing.length === 1 && g.ctr.wing === 0 && !g.ebullets.length);
   fire(w, 0.5);
-  ok('the last escort falls at 50% and projection stops immediately',
-    !p.wing.length && !g.snapshot().ps[0].projected && g.ctr.wing === 1);
+  ok('a direct hit can still kill an escort without triggering Shared Fate',
+    !p.wing.length && !g.snapshot().ps[0].fate && !p.invuln && g.ctr.wing === 1);
   const gm = { id: 99, x: p.x, y: p.y - 50, hp: 3 };
   p.golems.push(gm);
   fire(gm, 0.299);
@@ -7122,28 +7198,76 @@ function rollOffersHas(player, risky) {
   fire(gm, 0.3);
   ok('a golem takes the hit at 30%', gm.hp === 2);
   fire(p, 0);
-  ok('golems alone cannot power the projector', p.hp === hp - 1);
+  ok('Shared Fate cannot redirect a hit to a golem', p.hp === hp - 1);
   p.invuln = 0;
   const escort = g.addWingman(p); escort.invuln = 0;
   const shell = { x: p.x, y: p.y, blast: 100 };
-  g.rng = () => 0.1;
+  let rolls = 0;
+  g.rng = () => ++rolls === 1 ? 0.1 : 0.8;
   g.detonateShell(shell);
-  ok('evasion and projection protect against artillery', p.wing.length === 1 && p.alive);
+  ok('artillery gives a redirected escort one evasion roll even inside the blast',
+    rolls === 1 && p.wing.length === 1 && p.hp === hp - 1 && p.invuln === 45);
+  g.stepPlayers(0.75, false);
   g.rng = () => 0.8;
   g.detonateShell(shell);
-  ok('the blast that breaks projection is absorbed once', !p.wing.length && p.alive);
+  ok('the last wingman absorbs the full artillery hit',
+    !p.wing.length && p.hp === hp - 1 && p.invuln === 45);
   const fresh = makeGame(1).players.get(1);
   const canSmuggle = () => rollOffers(fresh, UPGRADES.length, () => 0,
     { rarity: 'rare', contraband: 1 }).some(o => o.id === 'projector');
-  ok('even a smuggled projector requires Escort Doctrine', !canSmuggle());
+  ok('even a smuggled Shared Fate requires Escort Doctrine', !canSmuggle());
   fresh.upgradeCounts.wingdmg = 1;
-  ok('one copy unlocks the projector', canSmuggle());
+  const fate = getUpgrade('projector');
+  ok('one copy unlocks Shared Fate as one-off Contraband',
+    canSmuggle() && fate.name === 'Shared Fate' && fate.rarity === 'contraband' && fate.max === 1);
   p.charges = 3; p.choir = choirMax(g.level);
   grant('capacitor');
   g.setAbilityHeld(p.id, true);
   g.stepChoir(p, CHOIR.requiem);
   g.setAbilityHeld(p.id, false);
   ok('the Reliquary can channel a fourth charge', p.charges === 4 && p.choir === 0);
+}
+{
+  const g = makeGame(1);
+  g.startRun(); g.enemies.length = 0;
+  const p = g.players.get(1);
+  g.applyUpgrade(p, getUpgrade('wingdmg'));
+  g.applyUpgrade(p, getUpgrade('projector'));
+  const first = g.addWingman(p), second = g.addWingman(p);
+  p.invuln = 0; p.shield = 1;
+  const hp = p.hp;
+  g.hurtPlayer(p, 1);
+  ok('shields absorb damage before Shared Fate spends an escort',
+    !p.shield && p.wing.length === 2 && p.hp === hp);
+  p.invuln = 0;
+  g.rng = () => 0.75;
+  g.spawnEnemyBullet(p.x, p.y, 0, 0, BULLET_KIND.HEAVY);
+  g.collide();
+  ok('Shared Fate selects a random escort and sends the entire heavy hit to it',
+    p.wing.length === 1 && p.wing[0] === first && !p.wing.includes(second) &&
+    p.hp === hp && g.ctr.hull === 0 && g.ctr.wing === 1);
+  for (let i = 0; i < 44; i++) g.stepPlayers(DT, false);
+  g.hurtPlayer(p, 1);
+  ok('a follow-up hit during Shared Fate immunity costs no escort', p.hp === hp && p.wing.length === 1);
+  g.stepPlayers(DT, false);
+  const rammer = g.spawnFormationEnemy(ENEMY_KIND.TANK, 0, 0, 1, 1, 1, 0);
+  Object.assign(rammer, { state: 'formation', x: p.x, y: p.y });
+  g.collide();
+  ok('Shared Fate redirects a ram after 0.75s and protects after the last escort falls',
+    p.hp === hp && !p.wing.length && p.invuln === 45);
+  g.hurtPlayer(p, 1);
+  const protectedHp = p.hp;
+  g.stepPlayers(0.75, false);
+  g.hurtPlayer(p, 1);
+  ok('the hull takes hits again when grace ends without a wingman',
+    protectedHp === hp && p.hp === hp - 1);
+  p.invuln = 0;
+  const inside = g.addWingman(p), outside = g.addWingman(p);
+  inside.invuln = outside.invuln = 0;
+  outside.x = p.x + 180;
+  g.detonateShell({ x: p.x, y: p.y, blast: 100 });
+  ok('Shared Fate can redirect outside a blast while other exposed wingmen still take damage',
+    p.hp === hp - 1 && !p.wing.length && p.invuln === 45);
 }
 {
   const g = makeGame(1); g.startRun();
@@ -7227,7 +7351,7 @@ function rollOffersHas(player, risky) {
     golems: [{ id: 999 }], choir: 88, stillT: 2, streak: 9, rampT: 7,
     snareT: 3, fireT: 4, dashT: 5, dashing: 6, riftT: 7,
   });
-  g.beams.push({ x: 1, c: 0, t: 9 });
+  g.pbullets.push({ railShard: true });
   g.events.push({ t: 'old' });
   g.startRun();
   ok('a new run clears every pilot combat state',
@@ -7235,7 +7359,7 @@ function rollOffersHas(player, risky) {
     p.rampT === 0 && p.snareT === 0 && p.fireT === 0 && p.dashT === 0 &&
     p.dashing === 0 && p.riftT === 0);
   ok('a new run clears transient world effects and events',
-    g.beams.length === 0 && !g.events.some(e => e.t === 'old'));
+    g.pbullets.length === 0 && !g.events.some(e => e.t === 'old'));
 }
 
 // Mecha-Man: suit inventory, controls, rescue and temporary model kits.
@@ -7339,15 +7463,16 @@ function rollOffersHas(player, risky) {
     g.applyUpgrade(p, getUpgrade('wingdmg'));
     g.applyUpgrade(p, getUpgrade('projector'));
     g.killWingman(p, p.wing.find(w => !w.suit));
-    g.hurtPlayer(p, 1);
-    ok('a suit alone powers the Mothership Shield Projector', p.alive && snap().projected);
     g.applyUpgrade(p, getUpgrade('evasive'));
+    p.invuln = 0;
     g.rng = () => 0.25;
-    g.hitWingman(p, p.wing[0]);
-    ok('a deployed suit can evade a hit', p.wing.length === 1);
+    g.hurtPlayer(p, 1);
+    ok('a deployed suit can evade a Shared Fate hit', p.alive && snap().fate && p.invuln === 45);
+    g.stepPlayers(0.75, false);
     g.rng = () => 0.75;
-    g.hitWingman(p, p.wing[0]);
-    ok('one failed evasion destroys a suit', snap().suits.total === 3 && !snap().projected);
+    g.hurtPlayer(p, 1);
+    ok('a failed evasion sacrifices the deployed suit instead of the pilot',
+      p.alive && snap().suits.total === 3 && !snap().fate);
     g.applyUpgrade(p, getUpgrade('hp1'));
     ok('max hull adds a working reserve without adding pilot HP', snap().suits.cap === 5 &&
       snap().suits.total === 4 && snap().suits.reserve === 3 && p.hp === 1);
@@ -7359,18 +7484,23 @@ function rollOffersHas(player, risky) {
   }
   {
     const { g, p, tap, snap } = launch();
+    p.mecha.suits[1].model = 'Mk-1';
     tap();
     g.applyUpgrade(p, getUpgrade('wingdmg'));
     g.stepSuitGuns(p, DT, 1, false, [p]);
-    ok('suits fire autonomously at 41% rate with Escort Doctrine damage',
-      near(p.wing[0].fireT, 1 / (0.41 * g.fireRate(p))) && near(g.pbullets[0].dmg, p.stats.damage * 1.3));
+    const shot = g.pbullets[0];
+    ok('deployed Mk-1 fires at 41% of its own rate with earned Escort Doctrine',
+      near(p.wing[0].fireT, 1 / (0.41 * 5.9 * .75)) && near(shot.dmg, 1.2 * 1.2 * 1.3));
+    ok('Mk-1 carries its warhead and fragment but no Mk-38 pierce or bonus Missile Pods',
+      shot.splash === .1 && shot.fragments === 1 && !shot.pierce && shot.spd === 675 &&
+      p.wing[0].stats.missilePods === 1 && p.stats.missilePods === 2 && !p.stats.fragments);
     const target = (dx, dy) => ({ id: g.id(), x: p.x + dx, y: p.y + dy, hp: 100, r: 5 });
     g.enemies = [target(0, -100), target(0, -300), target(0, 50), target(80, -100)];
     ok('Solar Salvo spends one charge and lights deployed beams', g.useAbility(1) && !p.charges && snap().wg[0][5] === 3);
     tap();
     ok('a later deployment misses this salvo', !p.wing[1].laser);
     for (let i = 0; i < 181; i++) g.stepSuitGuns(p, DT, 1, false, [p]);
-    const expected = 100 - 12 * p.stats.damage * 2.5 * 1.3;
+    const expected = 100 - 12 * shot.dmg * 2.5;
     ok('twelve laser pulses pierce all targets ahead and miss everything else',
       !p.wing[0].laser && g.enemies.every((e, i) => near(e.hp, i < 2 ? expected : 100)));
   }
@@ -7430,6 +7560,85 @@ function rollOffersHas(player, risky) {
     const camped = fly((g, p) => g.enemies.push({ id: g.id(), x: p.x, y: p.y, hp: 1e9, r: 40, state: 'orbit' }));
     ok('an enemy parked on the wreck cannot stall a rescue forever', camped.t < 300, `${camped.t} ticks`);
   }
+  {
+    const { g, p, tap, snap } = launch();
+    p.mecha.suits[1].model = 'Mk-44';
+    tap();
+    const w = p.wing[0];
+    ok('deployed Mk-44 has a visible barrier and armor', snap().wg[0][6] === 1 && snap().wg[0][7] === 1);
+    g.hitWingman(p, w);
+    g.applyUpgrade(p, getUpgrade('rate1'));
+    g.setSuitHeld(1, true);
+    for (let i = 0; i < 24; i++) g.stepPlayers(DT, false);
+    g.setSuitHeld(1, false);
+    tap();
+    ok('a refit and recall preserve a spent barrier and intact armor',
+      p.wing[0] !== w && p.wing[0].suit === w.suit && !w.suit.shield && w.suit.armor === 1);
+    g.hitWingman(p, p.wing[0]);
+    g.hurtPlayer(p, 1);
+    g.stepHulls(DT);
+    ok('taking control of a damaged Mk-44 does not refill its protection',
+      p.alive && p.mecha.pilot === w.suit && !p.shield && !p.mecha.armor);
+  }
+  {
+    const { g, p, tap } = launch();
+    p.mecha.suits[1].model = 'Mk-14';
+    p.mecha.suits[2].model = 'Mk-3';
+    tap(); tap();
+    const [ghost, fast] = p.wing;
+    ghost.x = 100; fast.x = 300;
+    g.applyUpgrade(p, getUpgrade('hymn'));
+    g.applyUpgrade(p, getUpgrade('burn'));
+    g.rng = () => 0;
+    g.stepSuitGuns(p, DT, 1, false, [p]);
+    const targets = g.pbullets.map(b => ({ id: g.id(), x: b.x, y: b.y, hp: .1, r: 4, score: 10 }));
+    g.enemies = [...targets];
+    g.collide();
+    ok('each suit triggers its own kill effects while the pilot gets both kills',
+      ghost.ghost === 1.6 && !fast.ghost && !p.ghost && fast.frenzyStacks.length === 1 &&
+      !ghost.frenzyStacks.length && !p.frenzyStacks.length && p.kills === 2);
+    ok('earned on-hit upgrades use the firing suit for burn, missiles and Battle Hymn',
+      [ghost, fast].every((w, i) => w.hymnStacks.length === 1 && near(targets[i].burnD, .35 * w.stats.damage) &&
+        g.pbullets.some(b => b.missile && b.x === w.x && near(b.dmg, 2 * w.stats.damage))) && !p.hymnStacks.length);
+    g.stepWingmen(p, 3, false);
+    ok('temporary suit buffs expire independently', !ghost.ghost && !fast.frenzyStacks.length && !fast.hymnStacks.length);
+  }
+  {
+    const { g, p, tap } = launch();
+    p.mecha.suits[1].model = 'Mk-50';
+    tap();
+    p.wing[0].x = 100;
+    g.pickups.push({ type: 'life', x: 160, y: p.y, vx: 0, vy: 0, life: 5 });
+    const lives = g.lives;
+    g.stepPickups(DT);
+    ok('Mk-50 collects pickups for the pilot with its own magnet', !g.pickups.length && g.lives === lives + 1 && p.stats.magnet === 1);
+  }
+  {
+    const { g, p, tap } = launch();
+    p.mecha.suits[1].model = 'Mk-2';
+    p.mecha.suits[2].model = 'Mk-42';
+    tap(); tap();
+    const [escort, seeker] = p.wing;
+    seeker.x += 300;
+    g.stepSuitGuns(p, DT, 1, false, [p]);
+    ok('unpiloted Mk-2 uses Bond Field near the pilot without granting Escort Doctrine',
+      near(g.pbullets[0].dmg, 1.2 * .8 * 1.12) && near(g.pbullets[1].dmg, 1.2 * .72));
+    g.hurtPlayer(p, 1);
+    g.stepHulls(DT);
+    g.healPlayer(p, 1);
+    tap();
+    const rebuilt = p.wing[1];
+    g.applyUpgrade(p, getUpgrade('dmg1'));
+    g.pbullets.length = 0;
+    seeker.fireT = 0;
+    g.stepSuitGuns(p, DT, 1, false, [p]);
+    ok('a pilot swap preserves the deployed Mk-42 and activates Mk-2 Escort Doctrine once',
+      p.mecha.pilot === escort.suit && p.wing[0] === seeker && g.pbullets[0].homing === .75 &&
+      !g.pbullets[0].pierce && near(g.pbullets[0].dmg, 1.2 * 1.2 * .72 * 1.3));
+    ok('a rebuilt Mk-38 keeps both of its built-ins as a wingman',
+      rebuilt.suit.model === 'Mk-38' && rebuilt.stats.missilePods === 2 && g.pbullets[1].pierce === 1 &&
+      !g.pbullets[1].homing && near(g.pbullets[1].dmg, 1.2 * 1.2 * 1.3));
+  }
   const kits = [
     ['Mk-14', [120,75,75,60,100,80,120], s => s.phantom === 0.2],
     ['Mk-1', [75,120,75,100,75,120,100], s => s.warheads === 1 && s.fragments === 1],
@@ -7443,22 +7652,28 @@ function rollOffersHas(player, risky) {
   for (const [model, pct, kit] of kits) {
     const { g, p, tap } = launch();
     g.applyUpgrade(p, getUpgrade('dmg1'));
+    p.mecha.suits[1].model = model;
     tap();
-    p.wing[0].suit.model = model;
+    const keys = ['speed','damage','fireRate','bulletSize','bulletSpeed','dashCd','dashDist'];
+    const wing = p.wing[0].stats;
+    ok(model + ' keeps its own deployed stats and kit on top of earned upgrades',
+      (model === 'Mk-2' ? wing.wingDmg === 1 && wing.bond === .12 : kit(wing)) &&
+      keys.every((key, i) => near(wing[key], p.mecha.base[key] * pct[i] / 100)));
     g.hurtPlayer(p, 1);
     g.stepHulls(DT);
     g.applyUpgrade(p, getUpgrade('speed1'));
-    const keys = ['speed','damage','fireRate','bulletSize','bulletSpeed','dashCd','dashDist'];
     ok(model + ' applies its kit once over permanent refits', kit(p.stats) && !p.stats.ramp &&
       p.stats.maxHp === 4 && p.hp === 1 && near(p.stats.damage, 1.2 * 1.2 * pct[1] / 100) &&
       keys.every((key, i) => near(p.stats[key], p.mecha.base[key] * pct[i] / 100)));
     if (model === 'Mk-42') {
       g.applyUpgrade(p, getUpgrade('frenzy'));
-      p.frenzyStacks.push(3);
+      p.frenzyStacks.push(3, 3, 3);
+      p.mecha.suits[2].model = 'Mk-3';
       tap();
+      p.wing[0].frenzyStacks.push(3);
       g.stepSuitGuns(p, DT, 1, false, [p]);
-      ok('suit guns scale with Mk-42, Overcharged Coils and active Frenzy',
-        near(1 / p.wing[0].fireT, 5.9 * .72 * .95 * 1.15 * .41));
+      ok('Mk-3 combines its own Frenzy with earned Frenzy and ignores Mk-42 targeting and stacks',
+        !g.pbullets[0].homing && near(1 / p.wing[0].fireT, 5.9 * .95 * .95 * 1.30 * .41));
     }
     if (model === 'Mk-44') {
       for (let i = 0; i < 2; i++) { p.invuln = 0; g.hurtPlayer(p, 1); }

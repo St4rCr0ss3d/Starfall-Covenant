@@ -822,6 +822,7 @@ export class AudioDirector {
           else this.play('boom', 0.8);
           break;
         case 'hurt': this.play('hurt', own ? 1 : 0.6); break;
+        case 'fate':
         case 'shieldhit': this.play('shieldhit', own ? 1 : 0.6); break;
         case 'dash': this.play('dash', own ? 0.9 : 0.4); break;
         case 'spawn': this.play('spawn', own ? 1 : 0.6); break;

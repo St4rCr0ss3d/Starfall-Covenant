@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // STARFALL COVENANT — client. Netcode, input, interpolation, UI.
 // ---------------------------------------------------------------------------
-import { Renderer, QUALITY, DEFAULT_QUALITY, WORLD_W, WORLD_H, COLORS, SCENES, hullReach, squadReach, squadDrop } from './render.js';
+import { Renderer, QUALITY, DEFAULT_QUALITY, WORLD_W, WORLD_H, COLORS, SCENES, hullReach, squadReach, squadDrop, suitStyle } from './render.js';
 import { AudioDirector } from './audio.js';
 import { PLAYER_BAND_TOP, ENEMY_FLAGS as EF, HUD_MECHANICS, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from './protocol.js';
 
@@ -483,14 +483,15 @@ function interpolated() {
       f: q & EF.FLASH, b: q & EF.BOSS, cl: q & EF.CLOAK, st: q & EF.DIVE,
       sd: q & EF.SHIELD, bu: q & EF.BUFF, cp: q & EF.CAPTIVE,
       sn: q & EF.STUN, sl: q & EF.SLOW, bp: q & EF.BURN, bo: q & EF.BOUNTY,
+      marked: q & EF.MARKED,
     };
   });
 
   // bullets: rewind the newest snapshot to render-time with their velocity
   const dts = (target - b.t) / 1000;
-  s.pb = b.s.pb.map(([x, y, r, c, vx, vy, missile]) => {
+  s.pb = b.s.pb.map(([x, y, r, c, vx, vy, kind]) => {
     const shot = [x + vx * dts, y + vy * dts, r, c];
-    if (missile) shot.push(vx, vy, missile);
+    if (kind) shot.push(vx, vy, kind);
     return shot;
   });
   // keep everything after the velocity pair — kind, and an artillery mark
@@ -1015,7 +1016,7 @@ const SCORCH_DEEP = '#ff2a1f';
 /** Hull colour by condition: healthy, damaged, critical, gone. */
 function hullState(me) {
   if (!me) return { col: '#44586e', label: '' };
-  if (me.suits && (me.a || me.suits.flying)) return { col: '#ff481f', label: me.a ? '' : 'RECOVERING' };
+  if (me.suits && (me.a || me.suits.flying)) return { col: suitStyle(me.suits.model).color, label: me.a ? '' : 'RECOVERING' };
   if (!me.a) return { col: '#4a5a6a', label: me.o ? 'GROUNDED' : 'SIGNAL LOST' };
   if (me.h <= 1) return { col: '#ff3b2f', label: 'CRITICAL' };
   // two hull left is low for anyone; on a big hull, half is the trigger
@@ -1054,6 +1055,7 @@ function drawShipPortrait(me) {
   renderer.glowLeft = Math.max(renderer.glowLeft, renderer.q.playerGlow);
   renderer.ctx = ctx;
   if (me.sq) renderer.drawSquadron({ ...me, h: me.a ? me.h : 0 }, col);
+  else if (me.suits) renderer.drawFlightArmor(0, suitStyle(me.suits.model));
   else if (me.s === 'lastlight') {
     renderer.drawLastLightShield(me);
     renderer.drawLastLight({ ...me, lh: 1 }, '#efff32');
@@ -1511,6 +1513,7 @@ function updateHud(s) {
   // the roster carries the display name — the id is not what to show a pilot
   setText('#hullName', me?.suits ? `MECHA-MAN · ${me.suits.model}` : shipName(me?.s));
   const suits = me?.suits;
+  if (suits) $('#hullSuits').style.color = suitStyle(suits.model).highlight;
   setText('#hullSuits', suits
     ? `${suits.kit || ''}${suits.armor ? ' · +1 ARMOR' : ''}\n` +
       `${suits.total}/${suits.cap} SUITS · ${suits.flying} OUT · ${suits.reserve} READY\n` +
@@ -1718,6 +1721,7 @@ function updateHud(s) {
   setText('#abName', totem ? 'HEALING TOTEM' : ab ? ab.name.toUpperCase() : 'ABILITY');
   setText('#abDesc', dead
     ? 'CORE STRIPPED — the reactor was gutted for rate of fire. No charge will ever fire again.'
+    : me?.markT ? `${me.markT.toFixed(1)}s left · Shoot the gold targets for +50% damage. Kills spread the mark.`
     : totem ? `Tap Q for 20% Choir. Heals 1 hull every 4s nearby. ${HUD_MECHANICS.totemHp} HP, lasts 45s. Hold with full Choir to make a charge.`
       : (ab ? ab.desc : ''));
   // A held ability has no charges to count, so the tracker shows the thing that

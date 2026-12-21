@@ -1,9 +1,9 @@
 import { getUpgrade } from './upgrades.js';
 import { WORLD_W, WORLD_H } from './constants.js';
-import { squadRadius } from './ships.js';
+import { squadRadius, shipById } from './ships.js';
 
-// Only the occupied suit lends its kit to the pilot. The seven coefficients
-// include the kit's own costs and bonuses, before any separately bought refits.
+// Every model starts from the same earned build. The seven coefficients
+// already include the kit's own costs and bonuses.
 const MODELS = [
   //                  speed, damage, rate, size, velocity, cooldown, distance
   ['Mk-38',   ['missilepods', 'pierce'],                  1,    1,   1,   1,   1,   1,    1],
@@ -26,20 +26,40 @@ export function hullCount(p) {
   return p.mecha ? p.mecha.suits.filter(s => s.state !== 'lost').length : p.hp;
 }
 
-function applyModel(p) {
-  const { base, pilot } = p.mecha;
-  const [, kit, ...scale] = MODELS.find(([name]) => name === pilot.model);
-  p.mecha.kit = kit;
-  p.mecha.kitName = kit[0] === kit[1] ? '2× ' + getUpgrade(kit[0]).name
-    : kit.map(id => getUpgrade(id).name).join(' + ');
+function modelStats(base, suit) {
+  const [, kit, ...scale] = MODELS.find(([name]) => name === suit.model);
   const stats = { ...base };
   // A scratch target keeps the built-in Locksight from scrapping the hangar.
-  for (const id of kit) getUpgrade(id).apply({ stats });
+  for (const id of kit) {
+    if (id === 'wingdmg' && suit.state === 'wing') continue;
+    getUpgrade(id).apply({ stats });
+  }
   stats.maxHp = base.maxHp;
   FIELDS.forEach((field, i) => { stats[field] = base[field] * scale[i]; });
   stats.frenzy = Math.min(0.3, stats.frenzy);
   stats.warheads = Math.min(3, stats.warheads);
-  p.stats = stats;
+  return stats;
+}
+
+function fitWing(p, w) {
+  const stats = modelStats(p.mecha.base, w.suit);
+  // Recalling, redeploying or buying an unrelated upgrade cannot refill a barrier.
+  const suit = w.suit;
+  suit.armor ??= Number(suit.model === 'Mk-44');
+  suit.shield = Math.min(stats.shieldMax, (suit.shield ?? 0) +
+    Math.max(0, stats.shieldMax - (suit.shieldMax ?? 0)));
+  suit.shieldMax = stats.shieldMax;
+  w.stats = stats;
+}
+
+function applyModel(p) {
+  const { base, pilot } = p.mecha;
+  const [, kit] = MODELS.find(([name]) => name === pilot.model);
+  p.mecha.kit = kit;
+  p.mecha.kitName = kit[0] === kit[1] ? '2× ' + getUpgrade(kit[0]).name
+    : kit.map(id => getUpgrade(id).name).join(' + ');
+  p.stats = modelStats(base, pilot);
+  for (const w of p.wing) if (w.suit) fitWing(p, w);
   p.hp = p.alive ? 1 : 0;
 }
 
@@ -87,6 +107,8 @@ export function repairSuits(p, amount, full = false) {
     if (s.state !== 'lost' || s === p.mecha.pilot) continue;
     if (!full && amount-- <= 0) return;
     s.state = 'reserve';
+    s.armor = Number(s.model === 'Mk-44');
+    s.shield = s.shieldMax;
   }
   if ((full || amount > 0) && p.mecha.pilot.model === 'Mk-44') p.mecha.armor = 1;
 }
@@ -98,17 +120,18 @@ export function occupy(p, wing = null, full = false) {
     m.pilot = wing.suit;
   }
   m.pilot.state = 'pilot';
-  m.armor = m.pilot.model === 'Mk-44' ? 1 : 0;
+  m.armor = wing ? wing.suit.armor : Number(m.pilot.model === 'Mk-44');
   m.hold = null;
   if (full) repairSuits(p, 0, true);
   applyModel(p);
-  p.shield = p.stats.shieldMax;
+  p.shield = wing ? wing.suit.shield : p.stats.shieldMax;
   p.shieldT = p.rampT = p.dashing = p.fireT = 0;
 }
 
 // Leave room around the patrol center for the widest and tallest paths.
 const PATROL_X = 112, PATROL_Y = 74;
 const TRANSIT_SPEED = 840;
+const BASE_SPEED = shipById('mecha').base.speed;
 
 export function deploy(game, p) {
   const suit = p.mecha.suits.find(s => s.state === 'reserve');
@@ -118,10 +141,12 @@ export function deploy(game, p) {
   const padX = PATROL_X + r, padY = PATROL_Y + r;
   const w = {
     id: game.id(), suit, x: p.x, y: p.y, r, invuln: 0.5,
+    frenzyStacks: [], hymnStacks: [], ghost: 0, dashT: 0, dashing: 0, ramHits: new Set(),
     patrolX: padX + game.rng() * (WORLD_W - 2 * padX),
     patrolY: WORLD_H / 2 + padY + game.rng() * (WORLD_H / 2 - 2 * padY),
     phase: p.mecha.suits.indexOf(suit) * 2.4, fireT: 0, laser: 0,
   };
+  fitWing(p, w);
   p.wing.push(w);
   game.emit('wingup', { x: w.x, y: w.y, c: p.colorIdx });
 }
@@ -143,8 +168,8 @@ export function stepRecall(game, p, dt) {
 // Deployed suits fly themselves out of trouble. The sidestep is deliberately
 // slower than most fire: a stray shot misses, a closing wall still connects.
 const DODGE = {
-  look: 0.25,         // seconds of incoming fire a suit reads ahead
-  speed: 170,         // sidestep speed
+  look: 0.20,         // seconds of incoming fire a suit reads ahead
+  speed: 160,         // sidestep speed
   back: 240,          // speed of the flight back to the patrol afterwards
   margin: 7,          // clearance it wants beyond a graze
   rescue: 1.5,        // seconds of weaving a rescuer gets before it just commits
@@ -204,7 +229,7 @@ function patrolPoint(w, a) {
  * The sidestep to make instead of moving by (mx, my), or null if that is clear.
  * `top` is how high it may climb, and (gx, gy) what it would rather stay near.
  */
-function sidestep(w, mx, my, dt, threats, top, gx, gy) {
+function sidestep(w, mx, my, dt, threats, top, gx, gy, speed = DODGE.speed) {
   if (w.invuln > DODGE.look) return null;
   // Only what could reach this suit inside the look-ahead is worth weighing.
   const near = threats.filter(q => {
@@ -215,8 +240,8 @@ function sidestep(w, mx, my, dt, threats, top, gx, gy) {
   let best = Infinity, move = null;
   for (const [hx, hy] of HEADINGS) {
     // Judge the move it can really make: the edge of its airspace stops it.
-    const nx = Math.max(w.r, Math.min(WORLD_W - w.r, w.x + hx * DODGE.speed * dt)) - w.x;
-    const ny = Math.max(top + w.r, Math.min(WORLD_H - w.r, w.y + hy * DODGE.speed * dt)) - w.y;
+    const nx = Math.max(w.r, Math.min(WORLD_W - w.r, w.x + hx * speed * dt)) - w.x;
+    const ny = Math.max(top + w.r, Math.min(WORLD_H - w.r, w.y + hy * speed * dt)) - w.y;
     // Between equally safe moves, prefer the one that stays near the goal.
     const cost = danger(w, nx / dt, ny / dt, near) +
       Math.hypot(w.x + nx * 20 - gx, w.y + ny * 20 - gy) * 1e-4;
@@ -228,7 +253,7 @@ function sidestep(w, mx, my, dt, threats, top, gx, gy) {
 /** Fly a rescuer one tick toward a wreck. True once it has arrived. */
 export function flyRescue(w, h, dt, threats) {
   const dx = h.x - w.x, dy = h.y - w.y, dist = Math.hypot(dx, dy);
-  const step = RESCUE_SPEED * dt;
+  const step = RESCUE_SPEED * dt * w.stats.speed / BASE_SPEED;
   if (dist <= step + w.r) return true;
   let mx = dx * step / dist, my = dy * step / dist;
   // Something parked on the wreck must not hold the rescue off forever.
@@ -241,19 +266,30 @@ export function flyRescue(w, h, dt, threats) {
   return false;
 }
 
-export function flySuit(w, dt, threats = []) {
+export function flySuit(w, dt, threats = [], speed = w.stats.speed) {
   // Fly out from the launch point, then follow the path at its own speed.
-  const phase = w.phase + dt * 2.2;
+  const pace = speed / BASE_SPEED;
+  const phase = w.phase + dt * 2.2 * pace;
   const [tx, ty] = patrolPoint(w, phase);
   let mx = tx - w.x, my = ty - w.y;
   const dist = Math.hypot(mx, my);
-  const step = (w.dodged ? DODGE.back : TRANSIT_SPEED) * dt;
+  const step = (w.dodged ? DODGE.back : TRANSIT_SPEED) * dt * pace;
   const k = Math.min(1, step / (dist || 1));
   mx *= k; my *= k;
 
-  const move = sidestep(w, mx, my, dt, threats, WORLD_H / 2, w.patrolX, w.patrolY);
+  // A ready dash modifies the next evasive move. Ordinary sidesteps still
+  // work during cooldown, and neither grants additional invulnerability.
+  w.dashT = Math.max(0, w.dashT - dt);
+  w.dashing = Math.max(0, w.dashing - dt);
+  const dodge = DODGE.speed * (!w.dashT || w.dashing ? w.stats.dashDist : 1);
+  const move = sidestep(w, mx, my, dt, threats, WORLD_H / 2, w.patrolX, w.patrolY, dodge);
   if (move) {
     [mx, my] = move;
+    if (!w.dashT && (mx || my)) {
+      w.dashing = 0.18;
+      w.dashT = w.stats.dashCd;
+      w.ramHits.clear();
+    }
     // The patrol waits where it was, so the suit rejoins it instead of chasing it.
     w.dodged = true;
   } else {

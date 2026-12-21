@@ -50,7 +50,7 @@ const ARCHETYPES = {
   [ENEMY_KIND.GRUNT]:      { hp: 2,  r: 16, score: 60,  speed: 1.0,  fire: 0,   dive: 1.0, cores: 4 },
   [ENEMY_KIND.WEAVER]:     { hp: 3,  r: 15, score: 90,  speed: 1.35, fire: 0,   dive: 1.6, cores: 6 },
   [ENEMY_KIND.SHOOTER]:    { hp: 3,  r: 17, score: 120, speed: 0.95, fire: 2.6, dive: 0.8, cores: 8 },
-  [ENEMY_KIND.TANK]:       { hp: 9,  r: 24, score: 200, speed: 0.7,  fire: 1.6, dive: 0.5, cores: 14 },
+  [ENEMY_KIND.TANK]:       { hp: 10, r: 24, score: 200, speed: 0.7,  fire: 1.6, dive: 0.5, cores: 14 },
   // fires a three-round spread, so its cadence has to stay low — a screen with
   // several of these at the old rate produced an undodgeable curtain
   [ENEMY_KIND.ELITE]:      { hp: 16, r: 27, score: 420, speed: 1.1,  fire: 1.5, dive: 1.2, cores: 30 },
@@ -59,7 +59,7 @@ const ARCHETYPES = {
   [ENEMY_KIND.WARDER]:     { hp: 7,  r: 21, score: 240, speed: 0.8,  fire: 0,   dive: 0.15, cores: 16, aura: 165 },
   [ENEMY_KIND.CANTOR]:     { hp: 6,  r: 19, score: 230, speed: 0.9,  fire: 0.7, dive: 0.2,  cores: 16, aura: 200 },
   // late-sector artillery: slow, tough, lobs heavy shells
-  [ENEMY_KIND.BASTION]:    { hp: 15, r: 26, score: 340, speed: 0.5,  fire: 0.85, dive: 0.1, cores: 24 },
+  [ENEMY_KIND.BASTION]:    { hp: 8,  r: 26, score: 340, speed: 0.5,  fire: 0.85, dive: 0.1, cores: 24 },
   [ENEMY_KIND.PRAETORIAN]: { hp: 42, r: 30, score: 800, speed: 1.0,  fire: 2.4, dive: 0,    cores: 60 },
   [ENEMY_KIND.SPLITTER]:   { hp: 4,  r: 18, score: 110, speed: 1.1,  fire: 0,    dive: 1.2, cores: 7 },
   [ENEMY_KIND.MINE_LAYER]: { hp: 8,  r: 21, score: 270, speed: 0.7,  fire: 0.34, dive: 0,   cores: 18 },
@@ -136,9 +136,23 @@ function bumpMoxie(p, amount) {
 
 // how many landed rounds top the Lancer's streak out
 const RAIL_CAP = Math.ceil(RAIL.streakMax / RAIL.streakStep);
+const MARK_DURATION = 10;
+
+// Direct hits and damage over time share both vulnerability effects.
+function vulnerability(e) {
+  return (e.concussionT > 0 ? 1.2 : 1) * (e.markedBy != null ? 1.5 : 1);
+}
+
+function tickStacks(unit, dt) {
+  for (const stacks of [unit.frenzyStacks, unit.hymnStacks]) {
+    for (let i = 0; i < stacks.length; i++) stacks[i] -= dt;
+    while (stacks.length && stacks[0] <= 1e-9) stacks.shift();
+  }
+}
 
 const RANKS_INVULN = 1.5;       // seconds of grace on Close Ranks
 const WING_DASH_GRACE = 0.55;   // seconds; the pilot's own dash window is ~0.23
+const SHARED_FATE_GRACE = 0.75;
 
 // --- the Vanguard's fighters ------------------------------------------------
 // Tuning lives in ships.js beside the hull, so the balance model the tests
@@ -201,8 +215,7 @@ const CORNERS = [
   { x: WORLD_W + 90, y: WORLD_H * 0.52, cx: WORLD_W * 0.2, cy: WORLD_H * 0.42 },
 ];
 
-const MAX_ROWS = 4, MAX_COLS = 10;
-const ENEMY_CAP = MAX_ROWS * MAX_COLS;
+const MAX_COLS = 10;
 const SUPPORT_KINDS = new Set([ENEMY_KIND.WARDER, ENEMY_KIND.CANTOR]);
 const WARDER_REDUCTION = 0.45;   // shielded enemies take 45% of incoming damage
 const CANTOR_RATE = 1.7;         // buffed enemies fire this much faster
@@ -225,7 +238,6 @@ export class Game {
     this.totems = [];
     this.ebullets = [];
     this.pickups = [];
-    this.beams = [];
     this.spawnQueue = [];
     this.events = [];
 
@@ -279,8 +291,10 @@ export class Game {
 
   id() { return this.nextId++; }
   emit(type, data) { this.events.push({ t: type, ...data }); }
+  get enemyCap() { return this.diff.maxRows * MAX_COLS; }
+
   addEnemy(e) {
-    if (this.enemies.length >= ENEMY_CAP) return null;
+    if (this.enemies.length >= this.enemyCap) return null;
     this.enemies.push(e);
     return e;
   }
@@ -367,6 +381,7 @@ export class Game {
   }
 
   removePlayer(id) {
+    this.clearMarks(id);
     const wasDraftTurn = this.draftOrder[0] === id;
     this.players.delete(id);
     this.draftOrder = this.draftOrder.filter(x => x !== id);
@@ -669,7 +684,7 @@ export class Game {
     this.ctr = this.freshCounters();
     this.enemies.length = 0; this.pbullets.length = 0; this.rifts.length = 0;
     this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0; this.totems.length = 0;
-    this.ebullets.length = 0; this.pickups.length = 0; this.beams.length = 0;
+    this.ebullets.length = 0; this.pickups.length = 0;
     this.spawnQueue.length = 0; this.events.length = 0;
 
     // Count once at launch so joins and disconnects cannot change the grant.
@@ -717,7 +732,7 @@ export class Game {
     this.sbOrder = [];
     this.enemies.length = 0; this.pbullets.length = 0; this.rifts.length = 0;
     this.hulls.length = 0; this.shrines.length = 0; this.amalgams.length = 0; this.totems.length = 0;
-    this.ebullets.length = 0; this.pickups.length = 0; this.beams.length = 0;
+    this.ebullets.length = 0; this.pickups.length = 0;
     this.spawnQueue.length = 0; this.events.length = 0;
     for (const p of this.players.values()) {
       p.x = WORLD_W / 2 + (p.colorIdx - 1.5) * 90;
@@ -788,7 +803,10 @@ export class Game {
       // the opening seconds of the very next sector
       for (const w of p.wing) {
         w.invuln = Math.max(w.invuln, WING_SECTOR_GRACE);
-        if (w.suit) continue;
+        if (w.suit) {
+          w.frenzyStacks.length = w.hymnStacks.length = 0;
+          continue;
+        }
         w.x = p.x + w.off; w.y = p.y + 10;
       }
     }
@@ -804,10 +822,14 @@ export class Game {
 
   isBossLevel(n) { return bossForSector(n) !== null; }
 
+  enemyHpMultiplier(level, crewSize = this.players.size) {
+    const sector = 1 + Math.max(0, level - 1) * this.diff.hpPerSector;
+    return sector * (0.7 + 0.3 * Math.max(1, crewSize));
+  }
+
   spawnLevel(n) {
-    const pc = Math.max(1, this.players.size);
     const modifier = this.chapterModifier();
-    const hpMult = (1 + (n - 1) * 0.19) * (0.7 + 0.3 * pc) *
+    const hpMult = this.enemyHpMultiplier(n) *
       (modifier === 'lean' ? 0.75 : modifier === 'rich' ? 1.35 : 1);
     const spMult = 1 + (n - 1) * 0.03;
     this.enemies.length = 0;
@@ -831,9 +853,7 @@ export class Game {
         return;
       }
       this.spawnBoss(bossId, tier, hpMult * (modifier === 'imperial_hull' ? 1.10 : 1), spMult);
-      // A light escort screen, except for the Emperor which stands alone.
-      // This row is the *only* thing hard mode changes about a boss fight —
-      // the boss itself, and everything it summons, is untouched.
+      // Hard upgrades the escort screen to elites. The Emperor stands alone.
       if (bossId !== 'emperor') {
         const cols = 6;
         const kind = this.diff.eliteGuard ? ENEMY_KIND.ELITE : ENEMY_KIND.GRUNT;
@@ -858,7 +878,7 @@ export class Game {
     }
 
     const cols = Math.min(MAX_COLS, 6 + Math.floor(n / 3));
-    const rows = Math.min(MAX_ROWS, 2 + Math.floor((n + 1) / 3));
+    const rows = Math.min(this.diff.maxRows, 2 + Math.floor((n + 1) / 3));
     let order = 0;
     let supports = 0;
     // The nastier archetypes are introduced slowly — early sectors should be
@@ -869,7 +889,7 @@ export class Game {
       for (let c = 0; c < cols; c++) {
         if (modifier === 'elite_screen' && (r + c) % 3 === 0) continue;
         // Reserve a berth for the contract's patrol even at full strength.
-        if (modifier === 'praetorian' && order === ENEMY_CAP - 1) continue;
+        if (modifier === 'praetorian' && order === this.enemyCap - 1) continue;
         let kind = ENEMY_KIND.GRUNT;
         const roll = this.rng();
 
@@ -1017,7 +1037,7 @@ export class Game {
       p.invuln = 0;
       p.ghost = 0;
       p.shield = 0;
-      // The sector deadline destroys escorts too, ending their projection.
+      // The sector deadline destroys escorts too, before Shared Fate can intervene.
       while (p.wing.length) this.killWingman(p, p.wing[0]);
       if (p.ll) p.ll.mantle = 0;
       this.hurtPlayer(p, Math.max(p.stats.maxHp, LAST_LIGHT.parts.length + 1) + 10);
@@ -1076,8 +1096,7 @@ export class Game {
    * ascendant Emperor to fold ambushes into the throne fight.
    */
   ambushBurst(n = 5, level = this.level) {
-    const pc = Math.max(1, this.players.size);
-    const hpMult = (1 + (level - 1) * 0.19) * (0.7 + 0.3 * pc);
+    const hpMult = this.enemyHpMultiplier(level);
     const corner = (this.rng() * 4) | 0;
     const c = CORNERS[corner];
     const packX = WORLD_W * (0.25 + this.rng() * 0.5);
@@ -1102,7 +1121,7 @@ export class Game {
         const c = CORNERS[q.corner];
         this.emit('incoming', { x: c.x, y: c.y });
       }
-      if (this.sectorT >= q.at && this.enemies.length < ENEMY_CAP) {
+      if (this.sectorT >= q.at && this.enemies.length < this.enemyCap) {
         this.spawnRaider(q);
         this.spawnQueue.splice(i, 1);
       }
@@ -1244,11 +1263,10 @@ export class Game {
   decoysOf(b) { return this.enemies.filter(e => e.guardOf === b.id && e.decoy); }
 
   spawnMinion(b, { dive = false, orbit = false, weak = false, index = 0, count = 1 } = {}) {
-    // A boss's own summons are part of its kit and never change with
-    // difficulty — hard mode only swaps the escort row it arrives with.
+    // Boss minions scale with sector alone. Splitter children always have 1 HP.
     const kind = ENEMY_KIND.MINION;
     const a = ARCHETYPES[kind];
-    const hp = weak ? 1 : Math.max(1, Math.round(a.hp * (1 + this.level * 0.12) * (orbit ? 3 : 1)));
+    const hp = weak ? 1 : Math.round(a.hp * this.enemyHpMultiplier(this.level, 1) * (orbit ? 3 : 1));
     // Summoned escorts each get their own slot in a line across the top, so a
     // wave that survives its dive re-forms spread out instead of stacking up.
     const spacing = Math.min(160, (WORLD_W - 260) / Math.max(1, count));
@@ -1276,7 +1294,7 @@ export class Game {
 
   spawnPraetorian(b, index, count, { escort = false } = {}) {
     const a = ARCHETYPES[ENEMY_KIND.PRAETORIAN];
-    const hp = Math.round(a.hp * (1 + this.level * 0.16) * (0.7 + 0.3 * Math.max(1, this.players.size)));
+    const hp = Math.round(a.hp * this.enemyHpMultiplier(this.level));
     return this.addEnemy({
       id: this.id(), kind: ENEMY_KIND.PRAETORIAN, r: a.r,
       hp, maxHp: hp, speed: a.speed,
@@ -1389,12 +1407,12 @@ export class Game {
   }
 
   fireRate(p) { return p.stats.fireRate * (1 + p.stats.frenzy * p.frenzyStacks.length); }
-  damageMultiplier(p, alive = this.alivePlayers()) {
+  damageMultiplier(p, alive = this.alivePlayers(), owner = p) {
     let mult = Math.max(0.2, 1 - p.stats.allyPenalty);
     if (p.stats.bond && alive.some(q => q !== p && dist2(p.x, p.y, q.x, q.y) < 220 * 220)) {
       mult += p.stats.bond;
     }
-    for (const q of alive) if (q !== p && q.stats.allyBuff > 0) mult += q.stats.allyBuff;
+    for (const q of alive) if (q !== owner && q.stats.allyBuff > 0) mult += q.stats.allyBuff;
     return mult;
   }
   moveSpeed(p) { return p.stats.speed * (1 + 0.03 * p.hymnStacks.length); }
@@ -1597,6 +1615,7 @@ export class Game {
       if (p.mecha && p.alive && p.mecha.pilot.state === 'lost') occupy(p);
       restoreShipSystems(p);
       p.shield = p.stats.shieldMax;          // the dock tops your barrier up
+      for (const suit of p.mecha?.suits || []) suit.shield = suit.shieldMax;
       p.shieldT = 0;
       p.sbStock = rollStock(p, this.level, this.rng, this.stockSlotsFor(p), rarity,
         { initial: true, exclude: this.crewUniques });
@@ -1795,10 +1814,6 @@ export class Game {
       this.anomalyTimer -= dt;
       if (this.anomalyTimer <= 0) this.detonateSupernova();
     }
-    for (let i = this.beams.length - 1; i >= 0; i--) {
-      this.beams[i].t -= dt;
-      if (this.beams[i].t <= 0) this.beams.splice(i, 1);
-    }
     this.stepPlayers(dt, false);
     if (this.runOver) return;
     this.stepRifts(dt);
@@ -1838,17 +1853,18 @@ export class Game {
 
   // -- players -------------------------------------------------------------
   /** Damage every enemy intersected by a dash or instantaneous translation. */
-  ramPath(p, ax, ay, bx, by, hit = new Set()) {
-    if (!(p?.stats?.dashDamage > 0)) return;
-    const prow = Math.max(5, this.hitRadius(p) * 0.65);
+  ramPath(p, ax, ay, bx, by, hit = new Set(), wing = null) {
+    const unit = wing || p;
+    if (!(unit?.stats?.dashDamage > 0)) return;
+    const prow = Math.max(5, (wing ? wing.r : this.hitRadius(p)) * 0.65);
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (hit.has(e.id) || (e.state === 'entering' && e.t < 0)) continue;
       const reach = prow + e.r;
       if (segmentDist2(ax, ay, bx, by, e.x, e.y) > reach * reach) continue;
       hit.add(e.id);
-      if (this.hurtEnemy(e, p.stats.dashDamage, p, p)) {
-        this.killEnemy(e, p);
+      if (this.hurtEnemy(e, unit.stats.dashDamage, p, unit, wing)) {
+        this.killEnemy(e, p, wing);
         this.enemies.splice(i, 1);
       }
     }
@@ -1860,13 +1876,16 @@ export class Game {
     if (!alive.length && this.checkMatrixWipe()) return;
     for (const p of this.players.values()) {
       // Each hit/kill expires independently. The oldest stack is always first.
-      for (const stacks of [p.frenzyStacks, p.hymnStacks]) {
-        for (let i = 0; i < stacks.length; i++) stacks[i] -= dt;
-        while (stacks.length && stacks[0] <= 1e-9) stacks.shift();
-      }
+      tickStacks(p, dt);
       if (p.invuln > 0) p.invuln -= dt * 60;
       if (p.ghost > 0) p.ghost -= dt;
-      if (p.abT > 0) p.abT -= dt;
+      if (p.abT > 0) {
+        p.abT -= dt;
+        if (p.abT < 1e-9) {
+          p.abT = 0;
+          if (p.stats.marksman) this.clearMarks(p.id);
+        }
+      }
       if (p.riftT > 0) p.riftT -= dt;
       this.stepChoir(p, dt);
       this.stepLastLight(p, dt);
@@ -2404,21 +2423,9 @@ export class Game {
         this.emit('freeze', { x: p.x, y: p.y });
         break;
       }
-      case 'lance': {
-        for (const q of this.alivePlayers()) {
-          const dmg = (14 + q.stats.damage * 6) * 1.2;
-          this.beams.push({ x: q.x, c: q.colorIdx, t: 0.35 });
-          for (let i = this.enemies.length - 1; i >= 0; i--) {
-            const e = this.enemies[i];
-            if (Math.abs(e.x - q.x) > e.r + 34) continue;
-            if (this.hurtEnemy(e, dmg, q, { x: e.x, y: e.y })) {
-              this.killEnemy(e, q);
-              this.enemies.splice(i, 1);
-            }
-          }
-        }
+      case 'lance':
+        p.abT = MARK_DURATION;
         break;
-      }
       case 'weave': {
         p.snareT = SNARE.time;
         this.emit('weave', { x: p.x, y: p.y, c: p.colorIdx });
@@ -2516,7 +2523,15 @@ export class Game {
   }
 
   hitWingman(p, w, at) {
-    if (!this.evades(p, w, 0.5)) this.killWingman(p, w, at);
+    if (this.evades(p, w, 0.5)) return;
+    if (w.suit && (w.suit.shield || w.suit.armor)) {
+      if (w.suit.shield) w.suit.shield--;
+      else w.suit.armor--;
+      w.invuln = Math.max(w.invuln, w.stats.invulnAfterHit / 60);
+      this.emit('shieldhit', { x: w.x, y: w.y, c: p.colorIdx });
+      return;
+    }
+    this.killWingman(p, w, at);
   }
 
   killWingman(p, w, at) {
@@ -2530,13 +2545,22 @@ export class Game {
   }
 
   /** True while an escort is phased and simply cannot be hit. */
-  wingImmune(p, w) { return w.invuln > 0 || p.invuln > 0 || p.ghost > 0 || p.fieldT > 0; }
+  wingImmune(p, w) {
+    return w.invuln > 0 || p.invuln > 0 || (w.suit ? w.ghost > 0 : p.ghost > 0) || p.fieldT > 0;
+  }
 
   stepWingmen(p, dt, frozen) {
     const threats = p.wing.some(w => w.suit) ? suitThreats(this, p, dt) : null;
     for (const w of p.wing) {
       if (w.invuln > 0) w.invuln -= dt;
-      if (w.suit) { flySuit(w, dt, threats); continue; }
+      if (w.suit) {
+        tickStacks(w, dt);
+        w.ghost = Math.max(0, w.ghost - dt);
+        const x = w.x, y = w.y;
+        flySuit(w, dt, threats, this.moveSpeed(w));
+        if (w.dashing > 0 && !frozen) this.ramPath(p, x, y, w.x, w.y, w.ramHits, w);
+        continue;
+      }
       w.born += dt;
       const tx = clamp(p.x + w.off, 18, WORLD_W - 18);
       const ty = p.y + 10;
@@ -2553,18 +2577,17 @@ export class Game {
   }
 
   stepSuitGuns(p, dt, dmgMult, jammed, alive) {
-    const s = p.stats;
-    const damage = s.damage * dmgMult * s.wingDmg;
-    const cadence = 0.41 * this.fireRate(p) * (this.beaconFor(p, alive) ? 1 + LAST_LIGHT.beaconRate : 1);
     for (const w of p.wing) {
       if (!w.suit) continue;
+      // Bond Field and the command beacon depend on the suit's own position.
+      const mult = this.suitDamageMultiplier(p, w, alive, dmgMult);
       // Carry fractional frames between shots without banking shots while jammed.
       if (w.fireT > 0) w.fireT -= dt;
       if (jammed) w.fireT = Math.max(0, w.fireT);
       if (w.fireT <= 1e-9 && !jammed) {
-        w.fireT += 1 / cadence;
-        this.spawnPlayerBullet(p, w.x, w.y - w.r, 0, -s.bulletSpeed,
-          damage * Math.pow(SPLIT_TAX, s.splitStacks), s.bulletSize);
+        const beacon = this.beaconFor(w, alive) ? 1 + LAST_LIGHT.beaconRate : 1;
+        w.fireT += 1 / (0.41 * this.fireRate(w) * beacon);
+        this.playerShoot(p, mult, w);
       }
       if (!w.laser) continue;
       // Cross each quarter-second boundary once, including the final pulse.
@@ -2576,10 +2599,16 @@ export class Game {
         for (const e of [...this.enemies]) {
           if (e.y > w.y || Math.abs(e.x - w.x) > e.r + 9 ||
               (e.state === 'entering' && e.t < 0) || !this.enemies.includes(e)) continue;
-          if (this.hurtEnemy(e, damage * 2.5, p, e)) this.removeBulletKill(e, p);
+          if (this.hurtEnemy(e, w.stats.damage * mult * 2.5, p, e, w)) this.removeBulletKill(e, p, w);
         }
       }
     }
+  }
+
+  suitDamageMultiplier(p, w, alive, pilotMult) {
+    const mult = pilotMult == null || w.stats.bond || p.stats.bond
+      ? this.damageMultiplier(w, alive, p) : pilotMult;
+    return mult * p.stats.wingDmg;
   }
 
   // -- the Vanguard's fighter bay ------------------------------------------
@@ -2755,8 +2784,9 @@ export class Game {
     return squadRate(p.hp, p.stats.maxHp, p.moxie);
   }
 
-  playerShoot(p, dmgMult) {
-    const s = p.stats;
+  playerShoot(p, dmgMult, wing = null) {
+    const gun = wing || p;
+    const s = gun.stats;
     const lens = s.lastLight && this.lightOnline(p, 'lens');
     const n = s.shots;
     const spread = 0.075;
@@ -2768,8 +2798,8 @@ export class Game {
       if (s.crit > 0 && this.rng() < s.crit) dmg *= 3;
       else if (s.crit2 > 0 && this.rng() < s.crit2) dmg *= 2;
       // The Boys have no single muzzle — pick whichever lad happens to fire
-      let mx = p.x + (i - (n - 1) / 2) * 9;
-      let my = p.y - 20;
+      let mx = gun.x + (i - (n - 1) / 2) * 9;
+      let my = gun.y - (wing ? wing.r : 20);
       if (s.squad && p.hp > 0) {
         const slot = squadSlot((this.rng() * p.hp) | 0);
         mx = clamp(p.x + slot.dx + (i - (n - 1) / 2) * 6, 12, WORLD_W - 12);
@@ -2778,48 +2808,77 @@ export class Game {
       const speed = s.bulletSpeed * (lens ? LAST_LIGHT.lensSpeed : 1);
       const b = this.spawnPlayerBullet(p, mx, my,
         Math.sin(off) * speed, -Math.cos(off) * speed, dmg,
-        s.bulletSize * (lens ? LAST_LIGHT.lensSize : 1), base);
+        s.bulletSize * (lens ? LAST_LIGHT.lensSize : 1), base, wing);
       if (lens) b.pierce++;
     }
     if (s.rearGun) {
-      this.spawnPlayerBullet(p, p.x, p.y + 20, 0, s.bulletSpeed * 0.8,
-        s.damage * 0.5 * dmgMult * perShot, s.bulletSize * 0.8);
+      this.spawnPlayerBullet(p, gun.x, gun.y + (wing ? wing.r : 20), 0, s.bulletSpeed * 0.8,
+        s.damage * 0.5 * dmgMult * perShot, s.bulletSize * 0.8, undefined, wing);
     }
-    this.emit('shoot', { x: p.x, y: p.y - 18, c: p.colorIdx });
+    if (!wing) this.emit('shoot', { x: p.x, y: p.y - 18, c: p.colorIdx });
   }
 
-  spawnPlayerBullet(p, x, y, vx, vy, dmg, size, baseDamage = dmg) {
+  spawnPlayerBullet(p, x, y, vx, vy, dmg, size, baseDamage = dmg, wing = null) {
+    const s = (wing || p).stats;
     const sz = size || 1;
     const b = {
       id: this.id(), x, y, vx, vy, dmg,
       r: SHOT.base * sz, owner: p.id, c: p.colorIdx,
-      pierce: p.stats.pierce, homing: p.stats.homing, chain: p.stats.chain, life: 3,
+      pierce: s.pierce, homing: s.homing, chain: s.chain, life: 3,
       // a round's reach is proportional to how big it started, so it has to
       // remember its own calibre. Speed is cached rather than measured: homing
       // turns a round without changing how fast it is going.
       sz, spd: Math.hypot(vx, vy), flown: 0,
     };
-    if (p.stats.warheads) b.splash = p.stats.warheads / 10;
-    if (p.stats.fragments) {
-      b.fragments = p.stats.fragments;
+    if (wing) b.wing = wing;
+    if (s.warheads) b.splash = s.warheads / 10;
+    if (s.fragments) {
+      b.fragments = s.fragments;
       b.fragmentDamage = baseDamage * 0.15;
     }
     // A rail round is worth more the further it has travelled, so it has to
     // remember where it started. Only the Lancer pays for the extra fields.
-    if (p.stats.marksman) { b.rail = 1; b.sx = x; b.sy = y; }
+    if (s.marksman) { b.rail = 1; b.sx = x; b.sy = y; }
     this.pbullets.push(b);
     return b;
   }
 
-  launchMissile(p, target) {
-    const angle = Math.atan2(target.y - p.y, target.x - p.x);
-    // Snapshot the pilot's current damage, independent of the triggering
-    // hit's crit, rail multiplier, or escort damage. Splash is 1/4 of direct.
+  clearMarks(playerId) {
+    for (const e of this.enemies) if (e.markedBy === playerId) delete e.markedBy;
+  }
+
+  releaseRailShards(source) {
+    // Credit the actual kill normally, even if a different pilot placed the mark.
+    const p = this.players.get(source.markedBy);
+    if (!p) return;
+    const damage = 3 * p.stats.damage * this.damageMultiplier(p);
+    const distance = e => dist2(source.x, source.y, e.x, e.y);
+    const targets = this.enemies.filter(e => e !== source && e.hp > 0 && !e.decoy &&
+      !(e.state === 'entering' && e.t < 0) && this.damageScale(e) > 0)
+      .sort((a, b) => distance(a) - distance(b)).slice(0, 3);
+    for (let i = 0; i < 3; i++) {
+      const target = targets[i] || targets[0];
+      const angle = target
+        ? Math.atan2(target.y - source.y, target.x - source.x) + (targets.length < 3 ? (i - 1) * 0.28 : 0)
+        : i * TAU / 3;
+      this.pbullets.push({
+        id: this.id(), owner: p.id, c: p.colorIdx, x: source.x, y: source.y,
+        vx: Math.cos(angle) * 780, vy: Math.sin(angle) * 780,
+        r: 4, life: 2, dmg: damage, homing: 3, targetId: target?.id,
+        fragment: true, railShard: true, sourceId: source.id, pierce: 0, chain: 0,
+      });
+    }
+  }
+
+  launchMissile(p, target, wing = null) {
+    const gun = wing || p;
+    const angle = Math.atan2(target.y - gun.y, target.x - gun.x);
+    const mult = wing ? this.suitDamageMultiplier(p, wing) : this.damageMultiplier(p);
     this.pbullets.push({
-      id: this.id(), owner: p.id, c: p.colorIdx, x: p.x, y: p.y,
+      id: this.id(), owner: p.id, c: p.colorIdx, x: gun.x, y: gun.y, wing,
       vx: Math.cos(angle) * MISSILE_SPEED, vy: Math.sin(angle) * MISSILE_SPEED,
       r: 6, life: 3, missile: true, targetId: target.id, homing: 2,
-      dmg: 2 * p.stats.damage * this.damageMultiplier(p), splash: 0.25,
+      dmg: 2 * gun.stats.damage * mult, splash: 0.25,
       pierce: 0, chain: 0,
     });
   }
@@ -2832,7 +2891,7 @@ export class Game {
     for (let i = 0; i < b.fragments; i++) {
       const angle = heading + (i - (b.fragments - 1) / 2) * spacing;
       this.pbullets.push({
-        id: this.id(), owner: b.owner, c: b.c, x: b.x, y: b.y,
+        id: this.id(), owner: b.owner, c: b.c, x: b.x, y: b.y, wing: b.wing,
         vx: Math.cos(angle) * FRAGMENT_SPEED, vy: Math.sin(angle) * FRAGMENT_SPEED,
         r: 3, life: 0.65, dmg: b.fragmentDamage, fragment: true, sourceId: target.id,
         pierce: 0, homing: 0, chain: 0,
@@ -2840,8 +2899,8 @@ export class Game {
     }
   }
 
-  removeBulletKill(e, owner) {
-    this.killEnemy(e, owner);
+  removeBulletKill(e, owner, wing) {
+    this.killEnemy(e, owner, wing);
     const index = this.enemies.indexOf(e);
     if (index >= 0) this.enemies.splice(index, 1);
   }
@@ -2942,21 +3001,20 @@ export class Game {
   }
 
   /** Pay a share of a hit out along every strand leaving this target. */
-  bleedWeb(e, dealt, owner, at) {
+  bleedWeb(e, dealt, owner, wing) {
     const web = e.web;
     if (!web || !web.length) return;
     this.bleeding = true;
     const share = dealt * LOOM.bleed;
     for (const o of web) {
       if (!o || o.hp <= 0 || !this.enemies.includes(o)) continue;
-      if (this.hurtEnemy(o, share, owner, { x: o.x, y: o.y })) {
-        this.killEnemy(o, owner);
+      if (this.hurtEnemy(o, share, owner, o, wing)) {
+        this.killEnemy(o, owner, wing);
         const i = this.enemies.indexOf(o);
         if (i >= 0) this.enemies.splice(i, 1);
       }
     }
     this.bleeding = false;
-    void at;
   }
 
   /** Age the webs, and cut strands that have drifted or gone slack. */
@@ -3085,6 +3143,8 @@ export class Game {
         let nearest = null, distance = Infinity;
         for (const w of p.wing) {
           w.invuln = Math.max(0, w.invuln - dt);
+          w.ghost = Math.max(0, w.ghost - dt);
+          tickStacks(w, dt);
           const d = Math.hypot(h.x - w.x, h.y - w.y);
           if (d < distance) { nearest = w; distance = d; }
         }
@@ -3288,10 +3348,9 @@ export class Game {
     this.emit('streakbreak', { x: p.x, y: p.y, c: p.colorIdx, why });
   }
 
+  /** Return the escort that took this hit so a blast cannot hit it twice. */
   hurtPlayer(p, amount) {
-    if (!p.alive || p.invuln > 0 || p.ghost > 0) return;
-    // Don't set invuln here. That timer would also protect the wingmen.
-    if (p.stats.projector && p.wing.length) return;
+    if (!p.alive || p.invuln > 0 || p.ghost > 0 || amount <= 0) return;
     if (p.shield > 0) {
       p.shield--; p.shieldT = 0; p.invuln = 40;
       this.emit('shieldhit', { x: p.x, y: p.y, c: p.colorIdx });
@@ -3303,6 +3362,16 @@ export class Game {
       this.addParadox(p, LAST_LIGHT.paradoxMantle);
       this.emit('shieldhit', { x: p.x, y: p.y, c: p.colorIdx });
       return;
+    }
+    if (p.stats.sharedFate && p.wing.length) {
+      // Redirect the whole hit. The escort can evade it or spend a layer
+      // of its own protection, even on a freshly deployed suit.
+      const n = p.wing.length;
+      const wing = p.wing[n === 1 ? 0 : Math.min(n - 1, Math.floor(this.rng() * n))];
+      this.emit('fate', { x: p.x, y: p.y, x2: wing.x, y2: wing.y, c: p.colorIdx });
+      this.hitWingman(p, wing);
+      p.invuln = SHARED_FATE_GRACE * 60;
+      return wing;
     }
     if (p.stats.lastLight && p.ll) {
       for (let hit = 0; hit < amount; hit++) {
@@ -3440,9 +3509,9 @@ export class Game {
       // --- status effects on the enemy -----------------------------------
       if (e.burnT > 0) {
         e.burnT -= dt;
-        e.hp -= e.burnD * dt * (e.concussionT > 0 ? 1.2 : 1);
+        e.hp -= e.burnD * dt * vulnerability(e);
         if (e.hp <= 0) {
-          this.killEnemy(e, this.players.get(e.burnBy));
+          this.killEnemy(e, this.players.get(e.burnBy), e.burnWing);
           this.enemies.splice(i, 1);
           continue;
         }
@@ -3456,15 +3525,16 @@ export class Game {
       }
       const rate = e.slowT > 0 ? 0.4 : 1;
       const sdt = dt * rate;
+      const fireDt = e.markedBy != null ? sdt * 0.6 : sdt;
 
       if (e.isBoss) {
         if (e.invulnT > 0) e.invulnT -= sdt;
         if (e.decoy) this.stepDecoy(e, sdt);
-        else BOSSES[e.bt].step(this, e, sdt, alive.length ? alive : anyAlive);
+        else BOSSES[e.bt].step(this, e, sdt, alive.length ? alive : anyAlive, fireDt);
         continue;
       }
       if (e.state === 'orbit') { this.stepOrbiter(e, sdt); continue; }
-      if (e.state === 'guard') { this.stepPraetorian(e, sdt, alive); continue; }
+      if (e.state === 'guard') { this.stepPraetorian(e, sdt, alive, fireDt); continue; }
 
       e.t += sdt;
       const fx = e.sx + sway;
@@ -3551,7 +3621,7 @@ export class Game {
 
       // shooting
       if (e.fireRate > 0 && alive.length) {
-        e.fireT -= sdt * (e.buffed ? CANTOR_RATE : 1);
+        e.fireT -= fireDt * (e.buffed ? CANTOR_RATE : 1);
         if (e.fireT <= 0) {
           e.fireT = (2.6 / e.fireRate) * (0.65 + this.rng() * 0.7);
           const tgt = alive[(this.rng() * alive.length) | 0];
@@ -3603,7 +3673,7 @@ export class Game {
   }
 
   /** Praetorians flank the Preator and lay down aimed volleys. */
-  stepPraetorian(e, dt, alive) {
+  stepPraetorian(e, dt, alive, fireDt = dt) {
     const b = this.enemies.find(x => x.id === e.guardOf);
     e.t += dt;
     if (b) {
@@ -3618,7 +3688,7 @@ export class Game {
       e.y += ((e.sy ?? 155) - e.y) * Math.min(1, dt * 2.4);
     }
     if (!alive.length) return;
-    e.fireT -= dt * (e.buffed ? CANTOR_RATE : 1);
+    e.fireT -= fireDt * (e.buffed ? CANTOR_RATE : 1);
     if (e.fireT <= 0) {
       e.fireT = 2.2 + this.rng() * 1.4;
       const tgt = alive[(this.rng() * alive.length) | 0];
@@ -3684,16 +3754,14 @@ export class Game {
     }
     for (const p of this.players.values()) {
       if (!p.alive && !p.wing.length) continue;
-      // Resolve protection at impact, before this blast can take the last wing.
-      const projected = p.stats.projector && p.wing.length > 0;
-      // escorts caught in the blast go up with everything else — unless the
-      // pilot dashed the whole formation clear in time
-      for (const w of [...p.wing]) {
-        if (this.wingImmune(p, w)) continue;
-        if (dist2(w.x, w.y, b.x, b.y) < r2) this.hitWingman(p, w, b);
+      // Snapshot exposure before a hit grants immunity to the formation.
+      const exposed = p.wing.filter(w => !this.wingImmune(p, w) &&
+        dist2(w.x, w.y, b.x, b.y) < r2);
+      const redirected = p.alive && this.playerHit(p, b.x, b.y, b.blast)
+        ? this.hurtPlayer(p, 2) : null;
+      for (const w of exposed) {
+        if (w !== redirected && p.wing.includes(w)) this.hitWingman(p, w, b);
       }
-      if (projected || p.ghost > 0 || p.invuln > 0) continue;
-      if (this.playerHit(p, b.x, b.y, b.blast)) this.hurtPlayer(p, 2);
     }
   }
 
@@ -3704,7 +3772,7 @@ export class Game {
       if (b.homing > 0) {
         let best = null, bd = Infinity;
         for (const e of this.enemies) {
-          if (b.missile) {
+          if (b.missile || b.railShard) {
             if (e.hp <= 0 || e.decoy || (e.state === 'entering' && e.t < 0)) continue;
             if (e.id === b.targetId) { best = e; break; }
           } else if (e.y > b.y + 40) continue;
@@ -3712,7 +3780,7 @@ export class Game {
           if (d < bd) { bd = d; best = e; }
         }
         if (best) {
-          if (b.missile) b.targetId = best.id;
+          if (b.missile || b.railShard) b.targetId = best.id;
           const sp = Math.hypot(b.vx, b.vy);
           const ta = Math.atan2(best.y - b.y, best.x - b.x);
           const ca = Math.atan2(b.vy, b.vx);
@@ -3892,12 +3960,18 @@ export class Game {
       k.life -= dt;
       let taken = false;
       for (const p of alive) {
-        const rad = 34 * p.stats.magnet;
-        const d = dist2(k.x, k.y, p.x, p.y);
+        let collector = p;
+        let d = dist2(k.x, k.y, p.x, p.y);
+        if (p.mecha) for (const w of p.wing) {
+          if (!w.suit || w.stats.magnet <= 1) continue;
+          const wd = dist2(k.x, k.y, w.x, w.y);
+          if (wd < d) { collector = w; d = wd; }
+        }
+        const rad = 34 * collector.stats.magnet;
         if (d < (rad + 120) * (rad + 120)) {
           const dd = Math.sqrt(d) || 1;
-          k.x += ((p.x - k.x) / dd) * 260 * dt * p.stats.magnet;
-          k.y += ((p.y - k.y) / dd) * 260 * dt * p.stats.magnet;
+          k.x += ((collector.x - k.x) / dd) * 260 * dt * collector.stats.magnet;
+          k.y += ((collector.y - k.y) / dd) * 260 * dt * collector.stats.magnet;
         }
         if (d < (rad + 14) * (rad + 14)) {
           if (k.type === 'core') {
@@ -3944,10 +4018,11 @@ export class Game {
     }
   }
 
-  killEnemy(e, byPlayer) {
+  killEnemy(e, byPlayer, wing) {
+    const source = wing || byPlayer;
     bumpMoxie(byPlayer, SQUAD.moxieKill);
-    if (byPlayer?.alive && byPlayer.stats.frenzy && !e.decoy) {
-      const stacks = byPlayer.frenzyStacks;
+    if (byPlayer?.alive && source.stats.frenzy && !e.decoy) {
+      const stacks = source.frenzyStacks;
       if (stacks.length === 3) stacks.shift();
       stacks.push(3);
     }
@@ -3974,6 +4049,7 @@ export class Game {
     }
 
     if (e.decoy) { this.emit('decoypop', { x: e.x, y: e.y, r: e.r }); return; }
+    if (e.markedBy != null) this.releaseRailShards(e);
 
     this.ctr.kills++;
     if (e.kind === ENEMY_KIND.SPLITTER) this.ctr.splitters++;
@@ -4027,21 +4103,21 @@ export class Game {
       }
     }
 
-    if (byPlayer && byPlayer.stats.nova > 0) {
-      const n = 4 + byPlayer.stats.nova * 2;
+    if (byPlayer && source.stats.nova > 0) {
+      const n = 4 + source.stats.nova * 2;
       for (let i = 0; i < n; i++) {
         const ang = (i * TAU) / n + this.rng();
         this.pbullets.push({
           id: this.id(), x: e.x, y: e.y,
           vx: Math.cos(ang) * 460, vy: Math.sin(ang) * 460,
-          dmg: byPlayer.stats.damage * 0.45, r: 4, owner: byPlayer.id,
+          dmg: source.stats.damage * 0.45, r: 4, owner: byPlayer.id, wing,
           c: byPlayer.colorIdx, pierce: 0, homing: 0, chain: 0, life: 0.7,
         });
       }
     }
-    if (byPlayer && byPlayer.stats.phantom > 0 && this.rng() < byPlayer.stats.phantom) {
-      byPlayer.ghost = 1.6;
-      this.emit('phase', { x: byPlayer.x, y: byPlayer.y, c: byPlayer.colorIdx });
+    if (byPlayer && source.stats.phantom > 0 && this.rng() < source.stats.phantom) {
+      source.ghost = 1.6;
+      this.emit('phase', { x: source.x, y: source.y, c: byPlayer.colorIdx });
     }
   }
 
@@ -4057,10 +4133,14 @@ export class Game {
     return s;
   }
 
-  hurtEnemy(e, raw, owner, at) {
+  hurtEnemy(e, raw, owner, at, wing) {
+    // Rail shards carry the mark alone. Ordinary fragments carry no effects.
+    const marker = owner?.stats?.marksman && owner.abT > 0 && (!at?.fragment || at.railShard)
+      ? owner : null;
     // The collision caller still credits the kill to the shooter. Discard the
     // pilot's damage riders here, including Pyre, Hymn and Weaver threads.
     if (at?.fragment) owner = null;
+    const source = owner && (wing || owner);
     if (e.decoy) {           // a decoy pops on any hit and gives nothing
       e.hp = 0;
       return true;
@@ -4071,14 +4151,19 @@ export class Game {
     // Pyre Doctrine: a target that is already alight takes amplified hits. The
     // burn itself is applied after damage, so the round that lights an enemy
     // is never the one that benefits — you have to keep shooting it.
-    const amp = (e.burnT > 0 && owner?.stats?.burnAmp > 1) ? owner.stats.burnAmp : 1;
+    const amp = (e.burnT > 0 && source?.stats?.burnAmp > 1) ? source.stats.burnAmp : 1;
     // e.flash gates this: a target hit moments ago is still lit, so rapid fire
     // into one enemy reports once rather than flooding the event stream
     if (amp > 1 && !(e.flash > 0)) {
       this.emit('pyre', { x: at?.x ?? e.x, y: at?.y ?? e.y, c: owner.colorIdx });
     }
-    const dealt = raw * amp * scale * (e.concussionT > 0 ? 1.2 : 1);
-    if (dealt > 0 && owner?.alive && owner.stats.hymn) owner.hymnStacks.push(1);
+    const dealt = raw * amp * scale * vulnerability(e);
+    // The first hit can trigger a marked kill. Later hits get the damage bonus.
+    if (marker && dealt > 0) {
+      const previous = this.players.get(e.markedBy);
+      if (!previous || marker.abT > previous.abT) e.markedBy = marker.id;
+    }
+    if (dealt > 0 && owner?.alive && source.stats.hymn) source.hymnStacks.push(1);
     e.hp -= dealt;
     e.flash = 0.12;
 
@@ -4086,7 +4171,7 @@ export class Game {
     // anybody's damage to a threaded target bleeds along the web. `bleeding`
     // guards the recursion — a strand must never pay itself back.
     if (owner?.stats?.loom && !this.bleeding) this.spinThread(owner, e);
-    if (!at?.fragment && !this.bleeding && dealt > 0) this.bleedWeb(e, dealt, owner, at);
+    if (!at?.fragment && !this.bleeding && dealt > 0) this.bleedWeb(e, dealt, owner, wing);
 
     // The Emperor doesn't die the first time. Emptying the bar tips it into
     // its ascendant stage instead — a second, harder fight on the same hull.
@@ -4105,19 +4190,20 @@ export class Game {
 
     bumpMoxie(owner, e.isBoss ? SQUAD.moxieBossHit : SQUAD.moxieHit);
     if (scale < 1) this.emit('softhit', { x: at?.x ?? e.x, y: at?.y ?? e.y });
-    if (owner) this.applyOnHit(e, owner, at);
+    if (owner) this.applyOnHit(e, owner, at, wing);
     return e.hp <= 0;
   }
 
   /** Effects triggered by a successful hit. */
-  applyOnHit(e, owner, at) {
-    const s = owner.stats;
+  applyOnHit(e, owner, at, wing) {
+    const s = (wing || owner).stats;
     if (s.missilePods && owner.alive && !at?.missile && !this.bleeding &&
-        this.rng() < s.missilePods / 10) this.launchMissile(owner, e);
+        this.rng() < s.missilePods / 10) this.launchMissile(owner, e, wing);
     if (s.burn > 0) {
       e.burnD = s.burn * s.damage;
       e.burnT = 3;
       e.burnBy = owner.id;
+      e.burnWing = wing;
     }
     // bosses shrug off stuns — nothing should be able to lock one down
     if (s.stun > 0 && !e.isBoss && !(e.stunT > 0) && this.rng() < s.stun) {
@@ -4148,27 +4234,29 @@ export class Game {
         const nearby = trigger && b.splash ? this.enemies.filter(other => other !== e &&
           !(other.state === 'entering' && other.t < 0) &&
           dist2(other.x, other.y, b.x, b.y) <= radius ** 2) : null;
-        const dead = this.hurtEnemy(e, damage, owner, b);
+        // The pilot owns the score. A deployed suit supplies its own effects,
+        // even if it was recalled or the pilot changed models mid-flight.
+        const dead = this.hurtEnemy(e, damage, owner, b, b.wing);
         this.emit('hit', { x: b.x, y: b.y, c: b.c, blast: nearby ? radius : undefined });
         // the round landed, so the run grows — a piercing shot only counts once
         if (b.rail && !b.counted && owner) {
           b.counted = 1;
           owner.streak = Math.min(RAIL_CAP, (owner.streak || 0) + 1);
         }
-        if (dead) this.removeBulletKill(e, owner);
+        if (dead) this.removeBulletKill(e, owner, b.wing);
         if (trigger) {
           // A piercing round can overlap the same hull for several frames.
           if (b.pierce > 0) (b.triggered ??= new Set()).add(e.id);
           for (const other of nearby || []) {
             if (!this.enemies.includes(other)) continue;
-            if (this.hurtEnemy(other, damage * b.splash, owner, b.missile ? b : other)) this.removeBulletKill(other, owner);
+            if (this.hurtEnemy(other, damage * b.splash, owner, b.missile ? b : other, b.wing)) this.removeBulletKill(other, owner, b.wing);
           }
           if (b.fragments) this.splitBullet(b, e);
         }
 
         // Arc Conduit: a fraction of hits jump onward to further targets
         if (b.chain > 0 && this.rng() < b.chain) {
-          this.chainTo(e, b, owner, owner?.stats.chainJumps || 1);
+          this.chainTo(e, b, owner, (b.wing || owner)?.stats.chainJumps || 1);
         }
 
         if (b.pierce > 0) b.pierce--;
@@ -4388,10 +4476,10 @@ export class Game {
       if (!best) return;
       hit.add(best);
       this.emit('chain', { x: src.x, y: src.y, x2: best.x, y2: best.y, c: b.c });
-      const dead = this.hurtEnemy(best, b.dmg * 0.6, owner, best);
+      const dead = this.hurtEnemy(best, b.dmg * 0.6, owner, best, b.wing);
       src = { x: best.x, y: best.y };
       if (dead) {
-        this.killEnemy(best, owner);
+        this.killEnemy(best, owner, b.wing);
         const idx = this.enemies.indexOf(best);
         if (idx >= 0) this.enemies.splice(idx, 1);
       }
@@ -4487,13 +4575,14 @@ export class Game {
           ((this.lightOnline(p, 'engineL') ? 1 : 0) + (this.lightOnline(p, 'engineR') ? 1 : 0)) : 1)),
         dr: p.stats.drones,
         ...(p.stats.buzzsaws ? { saw: p.stats.buzzsaws, sa: +((this.formT * SAW_SPEED) % TAU).toFixed(3) } : {}),
-        ...(p.stats.projector && p.wing.length ? { projected: 1 } : {}),
+        ...(p.stats.sharedFate && p.wing.length ? { fate: 1 } : {}),
         ch: p.charges, chMax: p.stats.maxCharges,
         ab: abilityFor(p.shipId)?.id || '',
         na: p.stats.noAbility ? 1 : 0,
         sq: p.stats.squad ? 1 : 0,
         ...(p.stats.squad ? { mx: +(p.moxie ?? SQUAD.moxieMin).toFixed(2) } : {}),
         ...(p.stats.marksman ? { mk: 1, st: p.streak || 0 } : {}),
+        ...(p.stats.marksman && p.abT > 0 ? { markT: +p.abT.toFixed(2) } : {}),
         ar: p.arcOn ? 1 : 0,
         ...(p.frenzyStacks.length ? { fr: p.frenzyStacks.length } : {}),
         ...(p.hymnStacks.length ? { hy: p.hymnStacks.length } : {}),
@@ -4535,7 +4624,7 @@ export class Game {
         // stranger's position for a frame. The `home` flag shifts with it,
         // which is what made them visibly flip end-for-end.
         wg: p.wing.map(w => [w.id, Math.round(w.x), Math.round(w.y), this.wingImmune(p, w) ? 1 : 0,
-          ...(w.suit ? [w.suit.model, +w.laser.toFixed(2)] : [])]),
+          ...(w.suit ? [w.suit.model, +w.laser.toFixed(2), w.suit.shield, w.suit.armor] : [])]),
         // carriers only — everyone else pays nothing for these on the wire
         ...(p.stats.carrier ? {
           fg: p.fighters.map(f => [
@@ -4570,7 +4659,8 @@ export class Game {
           | (e.stunT > 0 ? EF.STUN : 0)
           | (e.slowT > 0 ? EF.SLOW : 0)
           | (e.burnT > 0 ? EF.BURN : 0)
-          | (e.bounty ? EF.BOUNTY : 0);
+          | (e.bounty ? EF.BOUNTY : 0)
+          | (e.markedBy != null ? EF.MARKED : 0);
         const o = { i: e.id, k: e.kind, x: Math.round(e.x), y: Math.round(e.y), r: e.r, h };
         if (m !== h) o.m = m;                 // a full-health enemy implies it
         if (q) o.q = q;
@@ -4599,6 +4689,7 @@ export class Game {
       pb: this.pbullets.map(b => {
         const shot = [Math.round(b.x), Math.round(b.y), b.r, b.c, Math.round(b.vx), Math.round(b.vy)];
         if (b.missile) shot.push(1);
+        else if (b.railShard) shot.push(2);
         return shot;
       }),
       eb: this.ebullets.map(b => (b.tx === undefined
@@ -4606,7 +4697,6 @@ export class Game {
         : [Math.round(b.x), Math.round(b.y), Math.round(b.r * 100) / 100, Math.round(b.vx), Math.round(b.vy), b.k,
           Math.round(b.tx), Math.round(b.ty), b.blast])),
       pk: this.pickups.map(k => [Math.round(k.x), Math.round(k.y), k.type === 'core' ? 0 : k.type === 'heal' ? 1 : 2]),
-      bm: this.beams.map(b => [Math.round(b.x), b.c, +b.t.toFixed(2)]),
       ev: this.events,
     };
     this.events = [];
