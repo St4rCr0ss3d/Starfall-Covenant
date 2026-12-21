@@ -256,6 +256,7 @@ function handle(m) {
     case 'draft':
       $('#draftTitle').textContent = m.label || 'SELECT AN UPGRADE';
       state.offers = m.offers || [];
+      renderSalvage(m.salvage || [], !!m.salvageOnly);
       state.coopetition = !!m.coopetition;
       state.draftTurn = m.turn ?? null;
       state.draftOrder = m.order || [];
@@ -910,6 +911,16 @@ function pick(id) {
   state.picked = id;
   send({ t: 'pick', id });
   renderDraft();
+}
+
+function renderSalvage(cards, only) {
+  $('#salvageRow').hidden = !cards.length;
+  $('#draftCards').hidden = $('#draftHint').hidden = $('#crewPicks').hidden = only;
+  $('#salvageCards').innerHTML = cards.map(o => `
+    <div><small></small><b>${o.name}</b><p>${o.desc}</p></div>`).join('');
+  $$('#salvageCards small').forEach((el, i) => {
+    el.textContent = `SALVAGE RIGHTS · ${cards[i].pilot} · ${cards[i].kills} KILLS`;
+  });
 }
 
 function renderDraft() {

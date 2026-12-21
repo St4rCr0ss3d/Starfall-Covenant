@@ -98,6 +98,9 @@ globalThis.document = {
   getElementById: id => el(`#${id}`),
   querySelector: sel => el(sel),
   querySelectorAll: sel => {
+    if (sel === '#salvageCards small') {
+      return [...el('#salvageCards').innerHTML.matchAll(/<small>/g)].map((_, i) => el('#salvageSource' + i));
+    }
     if (sel === '.screen') {
       return ['screen-title', 'screen-lobby', 'screen-draft', 'screen-starbase', 'screen-end']
         .map(id => el(`#${id}`));
@@ -699,7 +702,8 @@ for (const [lv, bt] of [[5, 'warden'], [15, 'preator'], [25, 'vizier'], [26, 'em
 }
 
 // --- draft -----------------------------------------------------------------
-recv({ t: 'draft', timer: 30, offers: [
+const salvage = [{ name: 'Vector Thrusters', desc: '+18% move speed', pilot: 'Bravo', kills: 100 }];
+recv({ t: 'draft', timer: 30, salvage, offers: [
   { id: 'dmg1', name: 'Overcharged Coils', desc: '+25% damage', rarity: 'common', team: false },
   { id: 'life', name: 'Spare Core', desc: '+1 crew life', rarity: 'rare', team: true },
   { id: 'drone', name: 'Escort Drone', desc: 'orbiting drone', rarity: 'rare', team: false },
@@ -710,6 +714,10 @@ ok('draft cards render with keys and rarity',
   el('#draftCards').innerHTML.includes('r-rare') &&
   el('#draftCards').innerHTML.includes('CREW'));
 ok('draft screen became active', el('#screen-draft').classList.contains('active'));
+ok('Salvage Rights shows an equipped bonus separately from the selectable cards',
+  !el('#salvageRow').hidden && el('#salvageCards').innerHTML.includes('Vector Thrusters') &&
+  el('#salvageSource0').textContent.includes('Bravo · 100 KILLS') &&
+  !el('#draftCards').innerHTML.includes('Vector Thrusters'));
 
 fireWindow('keydown', { code: 'Digit2', preventDefault() {} });
 await new Promise(r => setTimeout(r, 20));
@@ -721,6 +729,10 @@ fireWindow('keydown', { code: 'Digit1', preventDefault() {} });
 ok('a second Field Requisition shows progress and unlocks the new pick',
   el('#draftTitle').textContent === 'FIELD REQUISITION 2/2' &&
   sent.some(m => m.t === 'pick' && m.id === 'hp1'));
+ok('Salvage Rights clears the bonus row on the next draft', el('#salvageRow').hidden);
+recv({ t: 'draft', timer: 5, label: 'SALVAGE RIGHTS', salvage, salvageOnly: true, offers: [] });
+ok('Salvage Rights after undocking shows only the free upgrades',
+  el('#draftCards').hidden && el('#crewPicks').hidden && !el('#salvageRow').hidden);
 
 // --- starbase --------------------------------------------------------------
 recv(snap({ lv: 5, ph: 'starbase', pt: 90, co: 900, md: 1, bs: 'warden' }));

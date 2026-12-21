@@ -265,10 +265,11 @@ export function meetsRequirements(u, player) {
  * prerequisites. Pass `{ rarity: 'rare' }` to stock a contract payout.
  */
 export function rollOffers(player, n = 3, rng = Math.random,
-  { rarity, contraband = 0, players = [player], exclude } = {}) {
+  { rarity, commonOnly = false, contraband = 0, players = [player], exclude } = {}) {
   const capOk = (u, p) => !exclude?.has(u.id) &&
     (!u.max || ((p.upgradeCounts || {})[u.id] || 0) < u.max);
   const available = UPGRADES.filter(u =>
+    (!commonOnly || u.rarity === 'common') &&
     players.every(p => capOk(u, p) && meetsRequirements(u, p)));
 
   // A requisition stocks its tier or better — unless there isn't enough of it.
@@ -285,7 +286,7 @@ export function rollOffers(player, n = 3, rng = Math.random,
 
   // Smuggled contraband can skip ordinary build paths. The projector
   // always requires Escort Doctrine, including on a shared requisition.
-  const blackMarket = contraband > 0
+  const blackMarket = !commonOnly && contraband > 0
     ? UPGRADES.filter(u => u.rarity === 'contraband' &&
       players.every(p => capOk(u, p) && (!u.strictRequires || meetsRequirements(u, p))))
     : [];

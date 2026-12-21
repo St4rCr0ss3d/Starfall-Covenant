@@ -100,6 +100,29 @@ function arcPanels(p) {
   return p.arc;
 }
 
+function recallFighters(p) {
+  p.fighters.length = 0;
+  p.bay = Math.max(0, p.stats.bay - p.lost);
+  p.fieldT = 0;
+}
+
+// Respawns and Starbases restore the ship's full combat capacity without
+// changing hull points, purchased escorts or ability charges.
+function restoreShipSystems(p) {
+  if (p.stats.barrier) {
+    p.arcOn = false;
+    p.arcRegenT = 0;
+    p.arc = null;
+    arcPanels(p);
+  }
+  if (p.stats.carrier) {
+    p.lost = 0;
+    p.rebuildT = 0;
+    p.fireT = 0;
+    recallFighters(p);
+  }
+}
+
 /** A panel only holds if it has something left and is not sitting out a break. */
 function arcUp(p, seg) {
   return !!p.arcOn && !seg.down && seg.hp > 0;
@@ -232,6 +255,8 @@ export class Game {
     this.coopetition = false;
     this.openingDrafts = 0;
     this.openingRound = 0;
+    this.pendingSalvage = [];
+    this.salvageOnly = false;
     this.draftOrder = [];
     this.sharedOffers = [];
     this.sbOrder = [];
@@ -310,7 +335,7 @@ export class Game {
       vx: 0, vy: 0,
       hp: stats.maxHp, stats,
       alive: true, out: false,
-      respawn: 0, invuln: 90,
+      respawn: 0, invuln: 90, invictus: false, matrixReturns: 0,
       shield: 0, shieldT: 0,
       fireT: 0, droneT: 0, dashT: 0, dashing: 0, riftT: 0,
       ghost: 0,
@@ -329,7 +354,7 @@ export class Game {
       invested: 0, sbPayout: null, ramHits: new Set(), fieldRamHits: new Set(),
       upgradeCounts: {},
       upgradeList: [],
-      offers: null, picked: null,
+      offers: null, picked: null, salvage: [],
       sbStock: null, sbBought: [], sbReady: false, sbRerolls: 0, sbTips: 0,
       ready: false,
       input: { l: 0, r: 0, u: 0, d: 0, f: 0, dash: 0 },
@@ -348,7 +373,7 @@ export class Game {
     if (this.coopetition && this.phase === PHASE.DRAFT && wasDraftTurn && this.draftOrder.length) {
       this.phaseTimer = 30;
     }
-    if (this.coopetition && this.phase === PHASE.DRAFT && this.draftOrder.length === 0) {
+    if (this.coopetition && this.phase === PHASE.DRAFT && !this.salvageOnly && this.draftOrder.length === 0) {
       this.phaseTimer = Math.min(this.phaseTimer, 1.2);
     }
   }
@@ -358,7 +383,7 @@ export class Game {
     const p = this.players.get(id);
     if (!p) return;
     this.refreshCrewOffers(p);
-    if (!this.coopetition) return;
+    if (!this.coopetition || this.salvageOnly) return;
     if (this.phase === PHASE.DRAFT && !p.picked && !this.draftOrder.includes(id)) {
       const queueWasEmpty = this.draftOrder.length === 0;
       p.offers = this.sharedOffers;
@@ -383,6 +408,7 @@ export class Game {
     p.vx = 0; p.vy = 0;
     p.hp = stats.maxHp; p.alive = true; p.out = false;
     p.respawn = 0; p.invuln = 120; p.ghost = 0;
+    p.invictus = false; p.matrixReturns = 0;
     p.shield = stats.shieldMax; p.shieldT = 0;
     p.fireT = 0; p.droneT = 0; p.dashT = 0; p.dashing = 0; p.riftT = 0;
     p.charges = Math.min(stats.maxCharges, 1 + (p.meta?.m_charge ? 1 : 0));
@@ -401,6 +427,7 @@ export class Game {
     p.cores = 0; p.invested = 0; p.sbPayout = null;
     p.ramHits = new Set(); p.fieldRamHits = new Set();
     p.upgradeCounts = {}; p.upgradeList = [];
+    p.salvage = [];
     p.offers = null; p.picked = null;
     p.sbStock = null; p.sbBought = []; p.sbReady = false;
     p.sbRerolls = 0; p.sbTips = 0; p.sbFreeRerolls = 0;
@@ -648,10 +675,15 @@ export class Game {
     // Count once at launch so joins and disconnects cannot change the grant.
     this.openingDrafts = 0;
     this.openingRound = 0;
+    this.pendingSalvage.length = 0;
+    this.salvageOnly = false;
+    let signingBonus = 0;
     for (const p of this.players.values()) {
       this.resetPlayerForRun(p);
       if (p.meta?.m_start) this.openingDrafts++;
+      if (p.meta?.m_bonus) signingBonus += 300;
     }
+    this.awardCores(signingBonus, null, { crew: true });
 
     if (this.openingDrafts) this.beginOpeningDraft();
     else this.beginLevel();
@@ -691,12 +723,13 @@ export class Game {
       p.x = WORLD_W / 2 + (p.colorIdx - 1.5) * 90;
       p.y = WORLD_H - 110; p.vx = 0; p.vy = 0;
       p.alive = true; p.out = false; p.respawn = 0; p.invuln = 180 + this.reviveGrace; p.ghost = 0;
+      p.invictus = false;
       p.hp = p.stats.maxHp; p.shield = p.stats.shieldMax; p.shieldT = 0;
       p.cores = 0; p.invested = 0; p.sbPayout = null;
       p.ramHits = new Set(); p.fieldRamHits = new Set();
       p.fireT = 0; p.droneT = 0; p.dashT = 0; p.dashing = 0; p.riftT = 0;
-      p.abT = 0; p.arcOn = false; p.arc = null; p.arcRegenT = 0;
-      p.fighters = []; p.bay = Math.max(0, p.stats.bay - p.lost); p.fieldT = 0;
+      p.abT = 0;
+      restoreShipSystems(p);
       p.golems = []; p.seraph = []; p.stillT = 0; p.choirChannel = 0;
       p.requiemT = 0; p.requiemHeld = false;
       p.fx = { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 };
@@ -713,6 +746,8 @@ export class Game {
   }
 
   beginLevel() {
+    const undocking = this.phase === PHASE.STARBASE || this.salvageOnly;
+    this.salvageOnly = false;
     this.level += 1;
     this.phase = PHASE.LEVEL_INTRO;
     this.phaseTimer = 2.0;
@@ -736,6 +771,9 @@ export class Game {
     if (this.ambush) this.emit('ambush', {});
     this.ebullets.length = 0;
     for (const p of this.players.values()) {
+      // Hull and Capacitor purchases at the dock can change panel capacity.
+      if (undocking || p.out) restoreShipSystems(p);
+      else if (p.stats.carrier) recallFighters(p);
       if (p.out) {
         p.out = false; p.alive = true; p.hp = 1; p.invuln = 150 + this.reviveGrace;
         p.lightHalfRespawn = false;
@@ -743,7 +781,7 @@ export class Game {
         if (p.mecha) occupy(p);
       }
       p.frenzyStacks.length = p.hymnStacks.length = 0;
-      p.picked = null; p.offers = null;
+      p.picked = null; p.offers = null; p.salvage = [];
       p.sbStock = null; p.sbBought = []; p.sbReady = false;
       p.fx = { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 };
       // an escort bought at the Starbase shouldn't be shot off your wing in
@@ -752,15 +790,6 @@ export class Game {
         w.invuln = Math.max(w.invuln, WING_SECTOR_GRACE);
         if (w.suit) continue;
         w.x = p.x + w.off; w.y = p.y + 10;
-      }
-      // A sector break recalls every sortie — nothing is left stranded in open
-      // space — but it does *not* replace the dead. A wing shot to pieces in
-      // the last thirty seconds starts the next sector short, and has to
-      // rebuild on the clock like any other loss.
-      if (p.stats.carrier) {
-        p.fighters.length = 0;
-        p.bay = Math.max(0, p.stats.bay - p.lost);
-        p.fieldT = 0;
       }
     }
     // Veteran's Escort is a recurring reinforcement, not a one-off launch
@@ -1269,12 +1298,32 @@ export class Game {
   /** How many items are on this pilot's Starbase shelf. */
   stockSlotsFor(p) { return 3 + (p.meta?.m_stock ? 2 : 0); }
 
-  beginDraft(label) {
+  beginDraft(label, salvageOnly = false) {
     this.phase = PHASE.DRAFT;
+    this.salvageOnly = salvageOnly;
+    const pilots = [...this.players.values()];
+    // Grant before dealing so each successive roll sees updated caps and prerequisites.
+    for (const p of pilots) {
+      p.salvage = [];
+      for (const milestone of this.pendingSalvage) {
+        const [card] = rollOffers(p, 1, this.rng, { commonOnly: true, exclude: this.crewUniques });
+        if (!card) break;
+        this.applyUpgrade(p, getUpgrade(card.id));
+        p.salvage.push({ ...card, ...milestone });
+      }
+    }
+    this.pendingSalvage.length = 0;
+    if (salvageOnly) {
+      this.phaseTimer = 5;
+      this.banner = 'SALVAGE RIGHTS';
+      this.draftOrder = [];
+      this.sharedOffers = [];
+      for (const p of pilots) { p.offers = []; p.picked = null; }
+      return;
+    }
     this.phaseTimer = 30;
     const tier = this.rareRequisition;          // false | 'uncommon' | 'rare'
     this.banner = tier ? `${String(tier).toUpperCase()} REQUISITION` : (label || 'CHOOSE AN UPGRADE');
-    const pilots = [...this.players.values()];
     if (this.coopetition) {
       this.draftOrder = this.choiceOrder();
       const leader = this.players.get(this.draftOrder[0]) || pilots[0];
@@ -1546,6 +1595,7 @@ export class Game {
       }
       if (p.out) { p.out = false; p.alive = true; p.hp = 1; p.invuln = 150 + this.reviveGrace; }
       if (p.mecha && p.alive && p.mecha.pilot.state === 'lost') occupy(p);
+      restoreShipSystems(p);
       p.shield = p.stats.shieldMax;          // the dock tops your barrier up
       p.shieldT = 0;
       p.sbStock = rollStock(p, this.level, this.rng, this.stockSlotsFor(p), rarity,
@@ -1692,6 +1742,7 @@ export class Game {
       case PHASE.LEVEL_INTRO:
         this.phaseTimer -= dt;
         this.stepPlayers(dt, true);
+        if (this.runOver) return;
         if (this.phaseTimer <= 0) { this.phase = PHASE.COMBAT; this.banner = ''; }
         return;
       case PHASE.COMBAT:
@@ -1700,6 +1751,7 @@ export class Game {
       case PHASE.LEVEL_CLEAR:
         this.phaseTimer -= dt;
         this.stepPlayers(dt, false);
+        if (this.runOver) return;
         this.stepBullets(dt);
         this.stepPickups(dt);
         if (this.phaseTimer <= 0) this.afterClear();
@@ -1724,12 +1776,14 @@ export class Game {
   }
 
   afterClear() {
-    if (this.level >= FINAL_SECTOR) { this.phase = PHASE.VICTORY; this.finish(true); return; }
+    if (this.level >= FINAL_SECTOR) return this.nextSector();
     if (this.isBossLevel(this.level)) this.beginStarbase();
     else this.beginDraft('CHOOSE AN UPGRADE');
   }
 
   nextSector() {
+    // Boss sectors have no ordinary draft. Show the grants once the shop closes.
+    if (this.pendingSalvage.length) return this.beginDraft('SALVAGE RIGHTS', true);
     if (this.level >= FINAL_SECTOR) { this.phase = PHASE.VICTORY; this.finish(true); }
     else this.beginLevel();
   }
@@ -1746,6 +1800,7 @@ export class Game {
       if (this.beams[i].t <= 0) this.beams.splice(i, 1);
     }
     this.stepPlayers(dt, false);
+    if (this.runOver) return;
     this.stepRifts(dt);
     this.stepHulls(dt);
     this.stepShrines(dt);
@@ -1757,6 +1812,7 @@ export class Game {
     this.stepSpawnQueue(dt);
     this.stepPickups(dt);
     this.collide();
+    if (this.runOver) return;
     this.checkContractFailure();
 
     // a running battle isn't over until the last wave has come and gone
@@ -1800,6 +1856,8 @@ export class Game {
 
   stepPlayers(dt, frozen) {
     const alive = this.alivePlayers();
+    // Check before ticking any timer, including when the last pilot disconnected.
+    if (!alive.length && this.checkMatrixWipe()) return;
     for (const p of this.players.values()) {
       // Each hit/kill expires independently. The oldest stack is always first.
       for (const stacks of [p.frenzyStacks, p.hymnStacks]) {
@@ -1822,19 +1880,26 @@ export class Game {
       if (!p.alive) {
         if (!p.out) {
           p.respawn -= dt;
-          if (p.respawn <= 0) {
+          if (p.respawn <= 1e-9) {
+            p.respawn = 0;
             p.alive = true;
             // A squadron doesn't come back whole — only as many wings as it
             // can scrape together, however big the formation used to be.
             p.hp = p.stats.squad
               ? Math.min(p.stats.maxHp, p.stats.regroup)
               : p.stats.maxHp;
-            if (p.stats.lastLight) {
+            if (p.invictus) {
+              p.hp = 1;
+              this.coreOnlyLastLight(p);
+              p.matrixReturns++;
+            } else if (p.stats.lastLight) {
               if (p.lightHalfRespawn) this.halfRespawnLastLight(p);
               else this.healPlayer(p, 0, true);
               p.lightHalfRespawn = false;
             }
-            if (p.mecha) occupy(p, null, true);
+            if (p.mecha) occupy(p, null, !p.invictus);
+            p.invictus = false;
+            restoreShipSystems(p);
             p.shield = p.stats.shieldMax;
             p.invuln = 140 + this.reviveGrace;
             p.x = clamp(p.x, 60, WORLD_W - 60);
@@ -2920,8 +2985,10 @@ export class Game {
     const owner = this.players.get(h.owner);
     if (!owner || owner.alive) return false;
     owner.alive = true; owner.out = false;
+    owner.invictus = false;
     owner.hp = 1; owner.respawn = 0; owner.invuln = 120 + this.reviveGrace;
     owner.lightHalfRespawn = false;
+    restoreShipSystems(owner);
     if (owner.mecha && owner.mecha.pilot.state === 'lost') occupy(owner);
     this.coreOnlyLastLight(owner);
     owner.x = h.x; owner.y = h.y;
@@ -3277,6 +3344,7 @@ export class Game {
       if (p.ll) { p.ll.jumpHeld = false; p.ll.jumpT = 0; }
       this.emit('boom', { x: p.x, y: p.y, c: p.colorIdx, big: 1 });
       for (const w of [...p.wing]) if (!w.suit) this.killWingman(p, w);
+      if (this.checkMatrixWipe()) return;
       if (p.mecha) {
         p.mecha.pilot.state = 'lost';
         p.mecha.hold = null;
@@ -3293,11 +3361,22 @@ export class Game {
     }
   }
 
+  checkMatrixWipe() {
+    if (this.runOver) return true;
+    const pilots = [...this.players.values()];
+    if (!pilots.some(p => p.invictus) || pilots.some(p => p.alive)) return false;
+    this.phase = PHASE.GAME_OVER;
+    this.finish(false);
+    return true;
+  }
+
   spendRespawnLife(p) {
     const cost = this.lives > 0 ? Math.min(this.lives, p.stats.lastLight ? 2 : 1) : 0;
-    p.out = !cost;
+    p.invictus = !cost && !!p.meta?.m_invictus && this.alivePlayers().some(q => q !== p);
+    p.out = !cost && !p.invictus;
     p.lightHalfRespawn = !!(p.stats.lastLight && cost === 1);
     this.ctr.lives += cost || 1;
+    if (p.invictus) p.respawn = 10 + 4 * p.matrixReturns;
     if (!cost) return false;
     this.lives -= cost;
     const reaper = [...this.players.values()].some(q => q.stats.reliquary);
@@ -3883,7 +3962,13 @@ export class Game {
       this.emit('spawn', { x: byPlayer.x, y: byPlayer.y, c: byPlayer.colorIdx });
     }
     this.score += e.score;
-    if (byPlayer) { byPlayer.score += e.score; byPlayer.kills++; }
+    if (byPlayer) {
+      byPlayer.score += e.score;
+      byPlayer.kills++;
+      if (byPlayer.meta?.m_salvage && byPlayer.kills % 100 === 0) {
+        this.pendingSalvage.push({ pilot: byPlayer.name, kills: byPlayer.kills });
+      }
+    }
 
     if (e.bounty && e.bountyReward > 0) {
       const gained = this.awardCores(e.bountyReward, byPlayer, { crew: !byPlayer });
@@ -4395,6 +4480,7 @@ export class Game {
           : p.fx[STATUS.SCRAMBLE] > 0 ? STATUS.SCRAMBLE
             : p.fx[STATUS.DRAG] > 0 ? STATUS.DRAG : '',
         rs: p.alive ? 0 : +Math.max(0, p.respawn).toFixed(1),
+        ...(p.invictus ? { matrix: 1 } : {}),
         dc: +Math.max(0, p.dashT).toFixed(2),
         dcm: p.ll ? LAST_LIGHT.jumpCooldown : p.stats.dashCd,
         ddm: p.stats.dashDist * (p.ll ? 1 + LAST_LIGHT.engineDashDist *

@@ -561,7 +561,8 @@ function pushDraft(room) {
     c.openingRound = g.openingRound;
     send(c.ws, {
       t: 'draft', offers: p.offers || [], timer: g.phaseTimer,
-      label: g.level === 0 ? g.banner : undefined,
+      label: g.level === 0 || g.salvageOnly ? g.banner : undefined,
+      salvage: p.salvage, salvageOnly: g.salvageOnly,
       coopetition: !!g.coopetition,
       turn: g.coopetition ? (g.draftOrder[0] ?? null) : null,
       order: g.coopetition ? [...g.draftOrder] : [],

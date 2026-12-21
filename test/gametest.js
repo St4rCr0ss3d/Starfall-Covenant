@@ -1791,8 +1791,8 @@ function rollOffersHas(player, risky) {
 {
   ok('every permanent unlock is a single one-off, with no levels',
     META_UPGRADES.every(u => u.max === undefined), META_UPGRADES.map(u => u.id).join(', '));
-  ok('the hangar holds nine unlocks — a clean 3x3',
-    META_UPGRADES.length === 9, `${META_UPGRADES.length} unlocks`);
+  ok('the hangar includes Salvage Rights and Invictus Matrix at three medals each',
+    ['m_salvage', 'm_invictus'].every(id => META_UPGRADES.find(u => u.id === id)?.cost === 3));
   ok("Veteran's Escort saves its reinforcement for a boss",
     (() => {
       const g = makeGame(1);
@@ -1819,6 +1819,28 @@ function rollOffersHas(player, risky) {
   ok('unlock ids are unique', new Set(META_UPGRADES.map(u => u.id)).size === META_UPGRADES.length);
 
   const owned = META_UPGRADES.map(u => u.id);
+  ok('Signing Bonus costs one medal', META_UPGRADES.find(u => u.id === 'm_bonus')?.cost === 1);
+  for (const coopetition of [false, true]) {
+    const g = makeGame(3);
+    g.coopetition = coopetition;
+    const crew = [...g.players.values()];
+    const mode = coopetition ? 'Coopetition' : 'Standard';
+    crew[1].meta = loadoutFlags(['m_bonus', 'm_risk']);
+    g.startRun();
+    ok(mode + ' Signing Bonus pays each pilot exactly 300 starting cores',
+      crew.every(p => p.cores === 300) && g.ctr.cores === 0);
+    crew[0].meta = loadoutFlags(['m_bonus', 'm_start']);
+    g.startRun();
+    ok(mode + ' two Signing Bonuses give all three pilots 600 cores before the opening draft',
+      g.phase === PHASE.DRAFT && crew.every(p => p.cores === 600));
+    crew[2].meta = loadoutFlags(['m_bonus']);
+    g.startRun();
+    ok(mode + ' three Signing Bonuses give each pilot 900 starting cores',
+      crew.every(p => p.cores === 900) && g.ctr.cores === 0);
+    for (const p of crew) p.meta = {};
+    g.startRun();
+    ok(mode + ' Signing Bonus clears when unequipped', g.totalCores() === 0);
+  }
   ok('a loadout is capped at the slot count',
     sanitiseLoadout(owned, owned).length === LOADOUT_SLOTS);
   ok('you cannot equip what you have not unlocked',
@@ -1927,6 +1949,76 @@ function rollOffersHas(player, risky) {
     g.startRun();
     ok(mode + ' clears stacked requisitions on a fresh run',
       g.level === 1 && g.phase === PHASE.LEVEL_INTRO && crew.every(p => !p.upgradeList.length));
+  }
+
+  for (const coopetition of [false, true]) {
+    const g = makeGame(3);
+    g.coopetition = coopetition;
+    const crew = [...g.players.values()];
+    const [a, b, c] = crew;
+    a.meta = b.meta = loadoutFlags(['m_salvage']);
+    g.startRun();
+    const kill = p => g.killEnemy({ score: 10, x: 400, y: 200, r: 8 }, p);
+    a.kills = 98; b.kills = c.kills = 99;
+    kill(a); kill(c);
+    ok('Salvage Rights ignores combined kills and unequipped pilots', !g.pendingSalvage.length);
+    kill(a); kill(b);
+    ok('Salvage Rights banks simultaneous personal milestones until sector end',
+      g.pendingSalvage.length === 2 && crew.every(p => !p.upgradeList.length));
+    g.afterClear();
+    ok('Salvage Rights applies both Commons for everyone alongside the normal draft',
+      crew.every(p => p.salvage.length === 2 && p.upgradeList.length === 2 &&
+        p.upgradeList.every(u => u.rarity === 'common') && !p.picked && p.offers.length === 3));
+    for (let i = 0; i < 3 && g.phase === PHASE.DRAFT; i++) g.step(31);
+    g.level = 5;
+    a.kills = 199; kill(a);
+    g.afterClear();
+    ok('Salvage Rights holds a repeat milestone through the Starbase',
+      g.phase === PHASE.STARBASE && crew.every(p => p.upgradeList.length === 3));
+    g.sbCountdown = true; g.step(100);
+    ok('Salvage Rights grants after undocking without a second regular draft',
+      g.phase === PHASE.DRAFT && g.salvageOnly && crew.every(p => p.upgradeList.length === 4 &&
+        p.salvage.length === 1 && p.salvage[0].kills === 200 && !p.offers.length));
+    g.step(6);
+    ok('Salvage Rights reveal advances automatically with no duplicate grants',
+      g.level === 6 && g.phase === PHASE.LEVEL_INTRO && crew.every(p => p.upgradeList.length === 4));
+  }
+  {
+    const g = makeGame(2, loadoutFlags(['m_invictus']));
+    g.startRun();
+    const [a, b] = g.players.values();
+    const down = p => { p.shield = p.invuln = 0; g.hurtPlayer(p, 99); };
+    g.lives = 1;
+    down(a);
+    ok('Invictus uses the last paid life normally', g.lives === 0 && !a.invictus && a.respawn === 3);
+    g.stepPlayers(3, false);
+    down(a);
+    for (let i = 0; i < 599; i++) g.stepPlayers(DT, false);
+    ok('Invictus waits the full ten seconds with an empty pool',
+      !a.alive && a.invictus && !a.out && a.respawn > 0);
+    g.stepPlayers(DT, false);
+    ok('Invictus returns at one hull without spending a life', a.alive && a.hp === 1 && !g.lives);
+    down(a);
+    ok('Invictus adds four seconds per completed return', a.respawn === 14);
+    g.reviveHull({ owner: a.id, x: a.x, y: a.y, paid: false });
+    down(a);
+    ok('Invictus does not count a wreck rescue as a completed return', a.respawn === 14);
+    g.stepPlayers(14, false);
+    down(a);
+    ok('Invictus third timer lasts 18 seconds', a.respawn === 18);
+    g.stepPlayers(17.99, false);
+    down(b);
+    g.step(DT);
+    ok('Invictus cannot save a crew when the last pilot falls', g.phase === PHASE.GAME_OVER && !a.alive);
+    g.startRun();
+    g.lives = 0; down(a);
+    ok('Invictus resets to ten seconds for a fresh run', a.respawn === 10);
+
+    const solo = makeGame(1, loadoutFlags(['m_invictus']));
+    solo.startRun(); solo.lives = 0;
+    const p = solo.players.get(1);
+    p.invuln = 0; solo.hurtPlayer(p, 99); solo.step(DT);
+    ok('Invictus is disabled in solo runs', !p.invictus && solo.phase === PHASE.GAME_OVER);
   }
 
   // the Black Ledger's new job
@@ -3018,6 +3110,85 @@ function rollOffersHas(player, risky) {
       g.phase === PHASE.STARBASE && p.shield === p.stats.shieldMax, `${p.shield}/${p.stats.shieldMax}`);
   }
   ok('the upgrade text explains the new rule', /hold still/i.test(getUpgrade('shield').desc));
+}
+
+// Vanguard and Bulwark share the same restoration points.
+{
+  function damagedCrew() {
+    const g = new Game({ seed: 482 });
+    const v = g.addPlayer(1, 'Deck', 'vanguard', {}, 0);
+    const b = g.addPlayer(2, 'Wall', 'bulwark', { m_hp: 1 }, 1);
+    g.startRun();
+    g.phase = PHASE.COMBAT;
+    g.applyUpgrade(b, getUpgrade('capacitor'));
+    g.stepBarrier(b, DT);
+    Object.assign(b.arc[0], { hp: 0, down: true });
+    b.arc[1].hp = 1;
+    b.arcOn = true;
+    b.arcRegenT = 2;
+    g.launchFighter(v);
+    g.killFighter(v, g.launchFighter(v));
+    v.rebuildT = 3;
+    v.invuln = b.invuln = 0;
+    return { g, v, b };
+  }
+  const fullBay = v => v.bay === v.stats.bay && !v.lost && !v.fighters.length && !v.rebuildT;
+  const fullArc = b => !b.arcOn && !b.arcRegenT && b.arc?.length === ARC.panels &&
+    b.arc.every(seg => !seg.down && seg.hp === arcPanelMax(b.stats.maxHp, b.stats.arcBonus));
+  {
+    const { g, v, b } = damagedCrew();
+    for (const p of [v, b]) g.hurtPlayer(p, p.hp);
+    const down = !v.alive && !b.alive;
+    g.stepPlayers(Math.max(v.respawn, b.respawn), false);
+    ok('crew-life respawns return a full Vanguard bay and all upgraded Bulwark panels',
+      down && v.alive && b.alive && fullBay(v) && fullArc(b));
+  }
+  {
+    const { g, v, b } = damagedCrew();
+    g.addPlayer(3, 'Choir', 'reliquary', {}, 2);
+    for (const p of [v, b]) g.hurtPlayer(p, p.hp);
+    ok('wreck rescues restore fighters and Arc Barrier without extra hull',
+      g.hulls.length === 2 && g.hulls.every(h => g.reviveHull(h)) &&
+      v.hp === 1 && b.hp === 1 && fullBay(v) && fullArc(b));
+  }
+  {
+    const { g, v, b } = damagedCrew();
+    g.lives = 0;
+    for (const p of [v, b]) g.hurtPlayer(p, p.hp);
+    g.beginLevel();
+    ok('grounded pilots return next sector with full ship systems',
+      v.alive && b.alive && v.hp === 1 && b.hp === 1 && fullBay(v) && fullArc(b));
+  }
+  {
+    const { g, v, b } = damagedCrew();
+    g.recoverRace(5);
+    ok('race recovery restores the bay and Arc Barrier', fullBay(v) && fullArc(b));
+  }
+  {
+    const { g, v, b } = damagedCrew();
+    g.level = 5;
+    v.hp = b.hp = 2;
+    v.charges = 0;
+    g.beginStarbase();
+    ok('Starbase docking replaces fighters and restores broken panels', fullBay(v) && fullArc(b));
+    b.sbStock = [{ id: 'hp1', cost: 0 }, { id: 'capacitor', cost: 0 }];
+    const bought = g.buy(b.id, 'up:hp1') && g.buy(b.id, 'up:capacitor');
+    for (const p of [v, b]) g.setStarbaseReady(p.id, true);
+    g.step(1.1);
+    ok('undocking fills the upgraded panel maximum and bay without free hull or charges',
+      bought && g.phase === PHASE.LEVEL_INTRO && fullBay(v) && fullArc(b) &&
+      v.hp === 2 && b.hp === 2 && v.charges === 0);
+    const [carrier, wall] = g.snapshot().ps;
+    ok('the first sector snapshot shows all fighters ready and three working panels',
+      carrier.by === carrier.cap && !carrier.lo && !carrier.fg.length &&
+      wall.ac.length === ARC.panels && wall.ac.every(hp => hp === 100) && !wall.ad.some(Boolean));
+  }
+  {
+    const { g, v, b } = damagedCrew();
+    g.beginLevel();
+    ok('ordinary sector breaks preserve damaged panels and fighter rebuild progress',
+      b.arc[0].down && b.arc[1].hp === 1 && v.bay === v.stats.bay - 1 && v.rebuildT === 3);
+  }
 }
 
 // --- 6m3. captured escorts -------------------------------------------------

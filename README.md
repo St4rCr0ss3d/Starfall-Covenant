@@ -481,6 +481,8 @@ up, release and it stows. What limits it is its own condition.
 **Three panels, side by side**, covering about 155° across the front, each with its own hull equal
 to the Bulwark's **current** max — so Reinforced Frames thickens the shield as well as the ship.
 Each **Specialized Capacitor** adds another point to each panel, for three extra points in all.
+Respawns and Starbases fully restore all three panels, including broken ones. You undock at the new
+maximum even if you bought more hull or a capacitor during the visit.
 A round goes into whichever panel faces it, which makes the question *which way am I pointing*
 rather than *is it up*. Heavy fire from one flank chews through that side while the others stay
 fresh.
@@ -684,10 +686,10 @@ They can also be shot down. A fighter takes two hits, trails smoke after the fir
 that dies is **gone from the bay until the deck rebuilds it**, seven seconds per replacement —
 which cannot keep pace with a sector that is actually shooting back. Losing one fighter every
 four seconds costs about a third of your damage; every second and a half and the Vanguard drops
-below a **Bulwark**. With an empty bay it cannot attack at all until something lands. A sector break recalls
-every sortie so nothing is stranded in open space, but it does **not** replace the dead — a wing
-shot to pieces in the last thirty seconds starts the next sector short and rebuilds on the clock
-like any other loss. The flight deck readout on the HUD shows the whole picture: **blue** for aboard, pulsing **yellow** for out attacking, and an empty **black** berth for one that was shot down — with a
+below a **Bulwark**. With an empty bay it cannot attack at all until something lands.
+**Respawning or visiting a Starbase restores the full fighter bay** with every fighter ready
+to launch. Ordinary sector breaks recall surviving fighters while losses keep rebuilding.
+The flight deck readout on the HUD shows the whole picture: **blue** for aboard, pulsing **yellow** for out attacking, and an empty **black** berth for one that was shot down — with a
 thin progress bar underneath tracking how far the deck has got toward its next replacement.
 
 **Dash raises a forcefield.** The Vanguard is far too heavy to slip a shot, so instead it plants
@@ -794,11 +796,14 @@ before each launch.
 
 | Unlock | Effect |
 | --- | --- |
+| Signing Bonus | Costs 1 medal. Each pilot who equips it adds 300 starting cores to every pilot’s wallet. |
 | Reserve Bay | +1 starting crew life |
 | Munitions Contract | +25% damage and +15% bullet size |
 | Reinforced Frames | +2 starting hull |
 | Tuned Reactors | +15% move speed, −25% dash cooldown |
 | Field Requisition | Each pilot who equips it adds one free upgrade draft for everyone before Sector 1 |
+| Salvage Rights | Every 100 personal kills grants each pilot a free random Common upgrade |
+| Invictus Matrix | Multiplayer only. If the crew has no lives left, return at 1 hull after 10 seconds. Each completed return adds 4 seconds to your next wait. |
 | Trade Licence | +2 items on your Starbase shelf |
 | Veteran's Escort | A free wingman joins you before every boss |
 | Munitions Locker | +1 starting ability charge and 50% off your own Starbase ability charges |
@@ -806,7 +811,13 @@ before each launch.
 
 Field Requisition stacks across the crew. If two pilots equip it, everyone picks twice
 from two fresh drafts. Reserve Bay and the Black Ledger's core bonus apply once per crew.
-The rest are personal, including the Black Ledger's extra draft card and the Trade Licence's wider shelf.
+
+Salvage Rights tracks each equipped pilot separately. If two pilots both reach 100 kills,
+everyone receives two upgrades. The second row of the draft shows what you received
+automatically. On Starbase visits, the crew receives the upgrades after undocking.
+
+Invictus Matrix requires a surviving crewmate. If the last pilot dies during the countdown,
+the run ends. A wreck rescue cancels the countdown without increasing your next wait.
 
 ### Rarity and build paths
 

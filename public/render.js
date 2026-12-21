@@ -2240,7 +2240,7 @@ export class Renderer {
         if (!p.o) {
           ctx.font = '600 13px Orbitron, sans-serif';
           ctx.fillStyle = COLORS[p.c]; ctx.textAlign = 'center'; ctx.globalAlpha = 0.8;
-          ctx.fillText(`${p.n} · ${p.rs.toFixed(1)}s`, p.x, p.y);
+          ctx.fillText(`${p.n} · ${p.matrix ? 'INVICTUS ' : ''}${p.rs.toFixed(1)}s`, p.x, p.y);
           ctx.globalAlpha = 1;
         }
         continue;

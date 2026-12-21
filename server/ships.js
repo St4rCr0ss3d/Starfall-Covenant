@@ -581,11 +581,14 @@ export function abilityFor(shipId) {
 export const LOADOUT_SLOTS = 2;
 
 export const META_UPGRADES = [
+  { id: 'm_bonus', name: 'Signing Bonus', desc: 'Each pilot who equips this gives everyone +300 starting cores.', cost: 1 },
   { id: 'm_life', name: 'Reserve Bay', desc: '+1 starting crew life', cost: 2 },
   { id: 'm_dmg', name: 'Munitions Contract', desc: '+25% damage and +15% bullet size for the whole run', cost: 3 },
   { id: 'm_hp', name: 'Reinforced Frames', desc: '+2 starting hull', cost: 3 },
   { id: 'm_speed', name: 'Tuned Reactors', desc: '+15% move speed and −25% dash cooldown', cost: 2 },
   { id: 'm_start', name: 'Field Requisition', desc: 'Each pilot who equips this adds one free starting upgrade draft for the whole crew', cost: 3 },
+  { id: 'm_salvage', name: 'Salvage Rights', desc: 'Every 100 kills you score grants each pilot a free random Common upgrade at sector end or after undocking', cost: 3 },
+  { id: 'm_invictus', name: 'Invictus Matrix', desc: 'Multiplayer only. With no lives left, return at 1 hull after 10s if a crewmate survives. Each return adds 4s.', cost: 3 },
   { id: 'm_stock', name: 'Trade Licence', desc: '+2 items on every Starbase shelf', cost: 3 },
   { id: 'm_wing', name: "Veteran's Escort", desc: 'A free wingman joins you before every boss', cost: 3 },
   { id: 'm_charge', name: 'Munitions Locker', desc: '+1 starting ability charge and 50% off your ability charges at the Starbase', cost: 2 },
