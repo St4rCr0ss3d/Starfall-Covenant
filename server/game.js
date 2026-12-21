@@ -16,7 +16,7 @@ import {
 import { rollOffers, getUpgrade, CONTRABAND_REQUISITION, SPLIT_TAX } from './upgrades.js';
 import { BOSSES } from './bosses.js';
 import {
-  resetSuits, refit, repairSuits, occupy, deploy, stepRecall, flySuit, hullCount, hiredCount, suitSnapshot,
+  resetSuits, refit, repairSuits, occupy, deploy, stepRecall, flySuit, flyRescue, suitThreats, hullCount, hiredCount, suitSnapshot,
 } from './mecha.js';
 import {
   rollStock, stockFor, servicePrice, SERVICES, MAX_WINGMEN, TIP_LUCK,
@@ -2533,9 +2533,10 @@ export class Game {
   wingImmune(p, w) { return w.invuln > 0 || p.invuln > 0 || p.ghost > 0 || p.fieldT > 0; }
 
   stepWingmen(p, dt, frozen) {
+    const threats = p.wing.some(w => w.suit) ? suitThreats(this, p, dt) : null;
     for (const w of p.wing) {
       if (w.invuln > 0) w.invuln -= dt;
-      if (w.suit) { flySuit(w, dt); continue; }
+      if (w.suit) { flySuit(w, dt, threats); continue; }
       w.born += dt;
       const tx = clamp(p.x + w.off, 18, WORLD_W - 18);
       const ty = p.y + 10;
@@ -3088,11 +3089,7 @@ export class Game {
           if (d < distance) { nearest = w; distance = d; }
         }
         if (nearest) {
-          const step = 360 * dt;
-          if (distance > step + nearest.r) {
-            nearest.x += (h.x - nearest.x) * step / distance;
-            nearest.y += (h.y - nearest.y) * step / distance;
-          } else {
+          if (flyRescue(nearest, h, dt, suitThreats(this, p, dt))) {
             occupy(p, nearest);
             this.reviveHull(h);
             this.hulls.splice(i, 1);

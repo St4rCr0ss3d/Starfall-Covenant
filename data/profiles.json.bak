@@ -2858,24 +2858,73 @@
     },
     "9ac92140-f124-4666-a16f-7cf9769dc4c0": {
       "name": "sarah",
-      "medals": 3,
+      "medals": 2,
       "unlocked": [
         "m_hp",
-        "m_speed"
+        "m_speed",
+        "m_dmg"
       ],
       "equipped": [
         "m_hp",
-        "m_speed"
+        "m_dmg"
       ],
       "ships": [
         "scout",
-        "bulwark"
+        "bulwark",
+        "weaver"
       ],
       "best": 18,
-      "runs": 5,
+      "runs": 9,
       "achievements": [
         "warden",
         "generous",
+        "preator"
+      ]
+    },
+    "11fbef37-e61b-4dde-9840-60315e43e0c5": {
+      "name": "SUperior IronMan",
+      "medals": 5,
+      "unlocked": [
+        "m_life"
+      ],
+      "equipped": [
+        "m_life"
+      ],
+      "ships": [
+        "scout",
+        "bulwark",
+        "mecha",
+        "lancer"
+      ],
+      "best": 19,
+      "runs": 6,
+      "achievements": [
+        "warden",
+        "mecha_unlocked",
+        "preator"
+      ]
+    },
+    "f1662506-a488-4c82-a3cc-7f0613a3ec77": {
+      "name": "Colin",
+      "medals": 7,
+      "unlocked": [
+        "m_invictus",
+        "m_bonus"
+      ],
+      "equipped": [
+        "m_invictus",
+        "m_bonus"
+      ],
+      "ships": [
+        "scout",
+        "bulwark",
+        "mecha"
+      ],
+      "best": 19,
+      "runs": 6,
+      "achievements": [
+        "warden",
+        "mecha_unlocked",
         "preator"
       ]
     }

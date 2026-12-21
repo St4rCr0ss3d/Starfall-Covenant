@@ -275,14 +275,14 @@ distinct escort hull of their own.
 
 | Ship | Character | Ability |
 | --- | --- | --- |
-| **Scout** | A needle. Fastest and frailest, and it phases out for a **full second** whenever it is clipped — Ghost Protocol as standard, which is what makes three hull points survivable. Pays for it with a little raw damage. Does not dash — it **rift jumps**, and every jump leaves a door the whole crew can follow it through. | **Stasis Wash** — freezes every hostile on screen for 6 seconds (bosses stall for 3) |
+| **Scout** | A needle. One of the fastest and frailest, and it phases out for **1.75 seconds** whenever it is clipped — Ghost Protocol as standard, which is what makes three hull points survivable. Pays for it with a little raw damage. Does not dash — it **rift jumps**, and every jump leaves a door the whole crew can follow it through. | **Stasis Wash** — freezes every hostile on screen for 6 seconds (bosses stall for 3) |
 | **Bulwark** | The crew's wall. A slab with heavy shoulders and heavy slugs, and a barrier it holds up for as long as the panels last. | **Arc Barrier** — *held*, not spent. Three panels with their own hull, covering anyone behind them |
 | **Lancer** | A rail gun that wants range and punishes waste. Shots hit harder the further they fly, it cannot manoeuvre while it shoots, and every round that lands stacks the next one. | **Lance Volley** — *every* pilot fires a column-clearing beam |
-| **Weaver** | One seeking round, a paper hull, and a thread between everything it touches. Its own gun is the weakest in the fleet; the **web** is what makes it worth flying. | **Snare Field** — Slows enemy fire for 10 seconds. Rounds shrink and disappear after 2 seconds inside the field. |
-| **The Lads** | Not a ship. Six lads flying a V who insist this counts, and somehow the paperwork went through — every hull point is one of them. Fastest hull in the fleet, shortest dodge cooldown, weakest guns. | **Close Ranks** — the whole crew snaps back to full strength, untouchable for 1.5s |
+| **Weaver** | One seeking round, a paper hull, and a thread between everything it touches. Its own gun is among the weakest in the fleet; the **web** is what makes it worth flying. | **Snare Field** — Slows enemy fire for 10 seconds. Rounds shrink and disappear after 2 seconds inside the field. |
+| **The Lads** | Not a ship. Five lads flying a V who insist this counts, and somehow the paperwork went through — every hull point is one of them. Fastest hull in the fleet, shortest dodge cooldown, weakest guns. | **Pull the Boys!** — the whole crew snaps back to full strength, untouchable for 1.5s |
 | **Vanguard** | A carrier — the largest ordinary hull in the fleet, and the slowest. Never fires a shot itself. | **Full Sortie** — scrambles the whole bay at once, and puts a fresh escort on every crewmate's wing |
 
-Two of those are crew-wide, which makes the choice of who flies what a squad decision rather
+Three of those — Lance Volley, Pull the Boys! and Full Sortie — reach the whole crew, which makes the choice of who flies what a squad decision rather
 than a personal one.
 
 #### Mecha-Man — *secret*
@@ -292,20 +292,24 @@ doesn't matter. Double-click **The Lads** in the hangar or lobby to reveal the
 blood-orange card. You can leave The Lads locked and keep the unlock after renaming.
 
 You start in **Mk-38** with three other suits in reserve and one stack of **Missile Pods**
-that stays with you across suit changes. The pilot has **1 HP**. The base gun
-deals **1.224 damage** per shot at **5.85 shots per second**.
+that stays with you across suit changes. Mk-38 has a second stack built in, so you have
+two while you wear it. The pilot has **1 HP**. The base gun deals **1.2 damage** per shot
+at **5.9 shots per second**.
 Max hull sets the size of the suit roster. Each point of repair brings one
 destroyed suit back to reserve. New suits draw from the unused models first.
 
 Tap **E** to deploy the next suit. Hold **E** to recall the most recently deployed
 suit every 0.4 seconds. Each deployment sends a suit to a random patrol point in
 the bottom half of the arena. It flies a figure eight, circle, horizontal line
-or diagonal line around that fixed point, firing at 41% of your current rate. Suits receive
+or diagonal line around that fixed point, firing at 41% of your current rate. A suit
+sidesteps bullets, shell blasts and enemies about to hit it, then returns to its patrol.
+It only reads a quarter second ahead, so dense fire can still bring it down. Suits receive
 wingman upgrades and leave both hired escort slots free. A hit destroys an
 unprotected escort, including an unoccupied Mk-44.
 
 When your suit breaks, the closest deployed suit flies to your wreck. If it
-reaches you, you take control of that model without spending a crew life. If it
+reaches you, you take control of that model without spending a crew life. It weaves
+around fire on the way, for up to a second and a half in all, then commits. If it
 gets shot down, the next closest suit tries. With no deployed suits left, normal
 crew-life and Reliquary rescue rules apply.
 
@@ -319,15 +323,15 @@ point of armor under its Phase Barrier.
 
 | Model | Built-in upgrades | Speed | Damage | Fire rate | Size | Velocity | Dash cooldown | Dash distance |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Mk-38 | Redshift Coils | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
-| Mk-007 | Phantom Protocol | 125% | 75% | 75% | 60% | 100% | 80% | 120% |
+| Mk-38 | Missile Pods + Lance Rounds | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
+| Mk-14 | Phantom Protocol | 120% | 75% | 75% | 60% | 100% | 80% | 120% |
 | Mk-1 | Explosive Warhead + Fragmentation Rounds | 75% | 120% | 75% | 100% | 75% | 120% | 100% |
 | Mk-44 | Phase Barrier | 70% | 100% | 80% | 130% | 60% | 120% | 75% |
-| Mk-42 | Locksight Array | 100% | 75% | 75% | 100% | 100% | 100% | 100% |
-| Mk-3 | Frenzy Module ×2 | 90% | 90% | 90% | 90% | 90% | 90% | 90% |
-| DRN-001 | Salvage Magnet | 80% | 80% | 80% | 80% | 80% | 80% | 80% |
-| DRN-002 | Escort Doctrine | 80% | 80% | 80% | 80% | 80% | 80% | 80% |
-| DRN-003 | Burn Tanks + Kinetic Capacitor | 80% | 80% | 80% | 80% | 80% | 100% | 100% |
+| Mk-42 | Locksight Array | 80% | 72% | 72% | 60% | 75% | 100% | 100% |
+| Mk-3 | Frenzy Module | 100% | 90% | 95% | 110% | 90% | 90% | 90% |
+| Mk-50 | Salvage Magnet + Ram Prow | 90% | 90% | 70% | 80% | 90% | 110% | 80% |
+| Mk-2 | Escort Doctrine + Bond Field | 90% | 80% | 80% | 70% | 80% | 110% | 80% |
+| Mk-7 | Burn Tanks + Kinetic Capacitor | 100% | 80% | 80% | 70% | 80% | 80% | 130% |
 
 #### The Reliquary — *secret*
 
@@ -335,8 +339,8 @@ Not on the roster, not in the hangar, and not listed here in any way you can act
 out for **reaching the Throne and losing there** — a defeat that pays. Once you have it, the
 Bulwark's card turns over on a double-click and shows something purple underneath.
 
-**Two hull.** The thinnest ship in the fleet, with the worst gun in it — 4.2 dps, below every
-open-roster hull. Every point of her value is in things a damage model cannot express.
+**Two hull.** Thinner than anything on the open roster, with a worse gun too — 4.2 dps, below
+every open-roster hull. Every point of her value is in things a damage model cannot express.
 
 **The Choir.** Cores she picks up are banked for the crew exactly as normal *and* fill a meter only
 she has. The meter's capacity climbs with the sector while her costs are expressed as *fractions*
@@ -542,8 +546,8 @@ dies.
 
 This makes it the only ship in the game that punishes focusing. Every other hull teaches you to
 pick a target and finish it; this one is paid to spread its fire around and then let the crew pull
-the whole web apart at once. Against a lone boss it has nothing to tie to and is simply the worst
-gun in the fleet — which is exactly the shape its blurb always claimed and never actually had.
+the whole web apart at once. Against a lone boss it has nothing to tie to and is among the weakest
+guns in the fleet — which is exactly the shape its blurb always claimed and never actually had.
 
 **Snare Field** lasts ten seconds. Hostile rounds slow to **28% speed** on entry and
 shrink until they disappear after two seconds of exposure. Rounds that leave stay slow
@@ -556,7 +560,7 @@ whose answer to danger was more hit points. Losing the second barrel paid for bo
 #### The Lancer
 
 Almost none of the Lancer's damage is in its damage stat. Point blank, on a cold streak, it is
-**the weakest gun in the fleet** — 4.7 dps, below even the Lads. Flown properly it is 12.8. Both
+**the weakest gun on the open roster** — 4.7 dps, below even the Lads. Flown properly it is 12.8. Both
 of those are the same ship; the difference is entirely earned, and it is earned two ways at once.
 
     damage  =  base  x  ( 1  +  range bonus  +  streak bonus )
@@ -599,7 +603,7 @@ for people who earn it.
 
 Deliberately the hardest hull to fly, and not meant to be the best. **Every hull point is a
 live lad**, drawn as his own little fighter, so the V visibly thins as the sector goes on —
-one hit, one lad gone. Six of them at full strength.
+one hit, one lad gone. Five of them at full strength.
 
 The formation is not cosmetic. **It is the hitbox**, computed as
 `(ship width + buffer) × headcount`, so a full wing is by far the widest target in the game and
@@ -661,8 +665,8 @@ scattered across the V rather than from a single muzzle. Losing lads costs you d
 you evasion at the same time — which is the entire ship in one trade.
 
 The catch is the respawn. Every other hull comes back whole; the Lads **only ever regroup
-three**, however big the formation used to be, so going down costs you half your wing until you
-can repair it back. Healing flies a replacement in rather than patching plating, and **Close Ranks**
+three**, however big the formation used to be, so going down costs you two of a standard five until you
+can repair it back. Healing flies a replacement in rather than patching plating, and **Pull the Boys!**
 puts the entire V back in the air at once — and every crewmate back to full hull with it, plus
 1.5 seconds where nobody can be touched, so the reset can't simply be undone as it lands. It
 restores; it does not resurrect, so a downed pilot still has to wait out their respawn.
@@ -678,7 +682,7 @@ usually airborne at once. They carry **your refits with them**: damage, split ba
 crits, burn, chain, even a Tail Gun. Whatever you draft, they fly with.
 
 With a full deck that makes the Vanguard the **hardest-hitting hull in the fleet** — around 14
-sustained damage a second against the Weaver's 10.5. That is deliberate, and it is the only
+sustained damage a second against the Weaver's 9.5. That is deliberate, and it is the only
 reason the rest of the design works: it is the sole ship whose damage can be **shot out from
 under it**.
 
@@ -693,13 +697,13 @@ The flight deck readout on the HUD shows the whole picture: **blue** for aboard,
 thin progress bar underneath tracking how far the deck has got toward its next replacement.
 
 **Dash raises a forcefield.** The Vanguard is far too heavy to slip a shot, so instead it plants
-itself and throws up a sphere for a second and a half — on a **6.8 second cooldown**, twice any
-other hull's, because at dash speed it could simply be held up permanently. It covers the carrier, its hired escorts
+itself and throws up a sphere for a second and a half — on a **6.8 second cooldown**, nearly twice
+any other hull's, because at dash speed it could simply be held up permanently. It covers the carrier, its hired escorts
 *and* its fighters, and unlike the Bulwark's forward arc it burns incoming fire from **every**
 angle — including from below.
 
-The trade is real: five hull and a bubble, against the slowest ship in the fleet, no way to aim,
-and damage that lives in six fragile things you do not directly control.
+The trade is real: five hull and a bubble, against the slowest ship on the open roster, no way to
+aim, and damage that lives in ten fragile things you do not directly control.
 
 ### Summons pay nothing
 
@@ -1022,7 +1026,7 @@ without disturbing the simulation; the host role transfers automatically if the 
 npm test
 ```
 
-Four suites, 1,582 checks, no browser required:
+Five suites, 1,952 checks, no browser required:
 
 - **`test/gametest.js`** — drives the `Game` class at thousands of ticks per second: content
   sanity, formations and dives, support auras, artillery, every boss's signature mechanic
@@ -1039,6 +1043,8 @@ Four suites, 1,582 checks, no browser required:
   synthetic server messages: handshake, lobby, a live sector containing every enemy kind and
   bullet flavour, every sound effect, per-boss music swaps, the draft, the Starbase (including
   buying), run end, input streaming and disconnect recovery.
+- **`test/wstest.js`** — checks the vendored WebSocket layer, including that a slow peer is
+  disconnected before its queue can grow without bound.
 - **`test/simtest.js`** — boots the real server and plays live sectors over real WebSockets with
   three bot pilots: static file serving, the music manifest, byte-range requests,
   path-traversal rejection, host-only permissions, a full Starbase visit with shared-wallet
@@ -1058,7 +1064,7 @@ proportional to how big it started — which turns bullet size from pure upside 
 | Calibre | Hulls | Full size to | Gone at |
 |---|---|---|---|
 | **Big** (1.5) | Lancer, Bulwark | 840px | 1335px |
-| **Medium** (1.0) | Scout, Weaver, Last Light | 560px | 890px |
+| **Medium** (1.0) | Scout, Weaver, Reliquary, Mecha-Man, Last Light | 560px | 890px |
 | **Small** (0.72) | The Lads, Vanguard | 403px | 641px |
 
 The pilot band is 732px tall, so a big round crosses the whole arena and a small one does not.
@@ -1081,8 +1087,8 @@ thing it is paid for.
 
 **A fighter's gun is its own.** The Vanguard is listed at the small calibre, but its rounds are not
 fired by the carrier — they are fired by craft out over the field, at whatever is in front of them,
-including divers and ambushes coming *down* the arena. So fighter rounds carry a 1.45x multiplier
-on the hull's calibre, giving them ordinary reach while still scaling with refits.
+including divers and ambushes coming *down* the arena. So fighter rounds carry a 1.2x multiplier
+on the hull's calibre, stretching their reach from 641px to 769px while still scaling with refits.
 
 The first attempt gated fighters on altitude instead — hold fire until you have climbed — which
 looked elegant and was wrong: everything that approaches from below the line became unhittable.

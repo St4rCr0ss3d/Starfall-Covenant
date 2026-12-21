@@ -14,7 +14,7 @@ const MODELS = [
   ['Mk-3',    ['frenzy'],                1,   .9, .95, 1.1,  .9,   .9,   .9],
   ['Mk-50', ['magnet', 'dashdmg'],      .9,   .9,  .7,  .8,  .9,  1.1,   .8],
   ['Mk-2', ['wingdmg', 'aura'],         .9,   .8,  .8,  .7,  .8,  1.1,   .8],
-  ['Mk-7', ['dashdist', 'dashcd'],       1,   .8,  .8,  .7,  .8,    1,    1],
+  ['Mk-7', ['dashdist', 'dashcd'],       1,   .8,  .8,  .7,  .8,   .8,  1.3],
 ];
 const FIELDS = ['speed', 'damage', 'fireRate', 'bulletSize', 'bulletSpeed', 'dashCd', 'dashDist'];
 
@@ -140,9 +140,56 @@ export function stepRecall(game, p, dt) {
   game.emit('blink', { x: w.x, y: w.y, c: p.colorIdx });
 }
 
-export function flySuit(w, dt) {
-  w.phase += dt * 2.2;
-  const a = w.phase;
+// Deployed suits fly themselves out of trouble. The sidestep is deliberately
+// slower than most fire: a stray shot misses, a closing wall still connects.
+const DODGE = {
+  look: 0.25,         // seconds of incoming fire a suit reads ahead
+  speed: 170,         // sidestep speed
+  back: 240,          // speed of the flight back to the patrol afterwards
+  margin: 7,          // clearance it wants beyond a graze
+  rescue: 1.5,        // seconds of weaving a rescuer gets before it just commits
+};
+const RESCUE_SPEED = 360;
+const HEADINGS = [[0, 0], ...Array.from({ length: 8 }, (_, i) =>
+  [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)])];
+
+/** Everything that can break a suit, as moving circles live from `from` to `to`. */
+export function suitThreats(game, p, dt) {
+  const threats = [];
+  for (const b of game.ebullets) {
+    if (b.blast) {
+      // the danger of a shell is the marked ground, at the moment it lands
+      const eta = Math.hypot(b.tx - b.x, b.ty - b.y) / (Math.hypot(b.vx, b.vy) || 1);
+      if (eta <= DODGE.look) threats.push({ x: b.tx, y: b.ty, vx: 0, vy: 0, r: b.blast, from: eta, to: eta });
+    }
+    threats.push({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, r: b.r, from: 0, to: DODGE.look });
+  }
+  // Enemies fly curves rather than headings, so read their speed off the last tick.
+  const seen = p.mecha.seen ||= new WeakMap();
+  for (const e of game.enemies) {
+    const was = seen.get(e);
+    let vx = was ? (e.x - was.x) / dt : 0, vy = was ? (e.y - was.y) / dt : 0;
+    if (Math.hypot(vx, vy) > 1500) vx = vy = 0;          // it blinked, it did not fly
+    seen.set(e, { x: e.x, y: e.y });
+    threats.push({ x: e.x, y: e.y, vx, vy, r: e.r, from: 0, to: DODGE.look });
+  }
+  return threats;
+}
+
+/** How badly this velocity ends: 0 is clear, and a sooner or deeper hit is worse. */
+function danger(w, vx, vy, threats) {
+  let total = 0;
+  for (const q of threats) {
+    const rx = q.x - w.x, ry = q.y - w.y, ux = q.vx - vx, uy = q.vy - vy;
+    const t = Math.max(q.from, Math.min(q.to, -(rx * ux + ry * uy) / (ux * ux + uy * uy || 1)));
+    const reach = q.r + w.r + DODGE.margin;
+    const gap = Math.hypot(rx + ux * t, ry + uy * t);
+    if (gap < reach) total += (1 + (reach - gap) / reach) / (0.08 + t);
+  }
+  return total;
+}
+
+function patrolPoint(w, a) {
   let dx, dy;
   switch (w.suit.path) {
     case 0: dx = 96 * Math.sin(a); dy = 44 * Math.sin(2 * a); break;
@@ -150,11 +197,71 @@ export function flySuit(w, dt) {
     case 2: dx = PATROL_X * Math.sin(a); dy = 0; break;
     case 3: dx = 84 * Math.cos(a); dy = dx * 0.72; break;
   }
+  return [w.patrolX + dx, w.patrolY + dy];
+}
+
+/**
+ * The sidestep to make instead of moving by (mx, my), or null if that is clear.
+ * `top` is how high it may climb, and (gx, gy) what it would rather stay near.
+ */
+function sidestep(w, mx, my, dt, threats, top, gx, gy) {
+  if (w.invuln > DODGE.look) return null;
+  // Only what could reach this suit inside the look-ahead is worth weighing.
+  const near = threats.filter(q => {
+    const reach = q.r + w.r + DODGE.margin + (Math.hypot(q.vx, q.vy) + RESCUE_SPEED) * DODGE.look;
+    return Math.abs(q.x - w.x) < reach && Math.abs(q.y - w.y) < reach;
+  });
+  if (!near.length || danger(w, mx / dt, my / dt, near) === 0) return null;
+  let best = Infinity, move = null;
+  for (const [hx, hy] of HEADINGS) {
+    // Judge the move it can really make: the edge of its airspace stops it.
+    const nx = Math.max(w.r, Math.min(WORLD_W - w.r, w.x + hx * DODGE.speed * dt)) - w.x;
+    const ny = Math.max(top + w.r, Math.min(WORLD_H - w.r, w.y + hy * DODGE.speed * dt)) - w.y;
+    // Between equally safe moves, prefer the one that stays near the goal.
+    const cost = danger(w, nx / dt, ny / dt, near) +
+      Math.hypot(w.x + nx * 20 - gx, w.y + ny * 20 - gy) * 1e-4;
+    if (cost < best) { best = cost; move = [nx, ny]; }
+  }
+  return move;
+}
+
+/** Fly a rescuer one tick toward a wreck. True once it has arrived. */
+export function flyRescue(w, h, dt, threats) {
+  const dx = h.x - w.x, dy = h.y - w.y, dist = Math.hypot(dx, dy);
+  const step = RESCUE_SPEED * dt;
+  if (dist <= step + w.r) return true;
+  let mx = dx * step / dist, my = dy * step / dist;
+  // Something parked on the wreck must not hold the rescue off forever.
+  if ((h.weave || 0) < DODGE.rescue) {
+    const move = sidestep(w, mx, my, dt, threats, 0, h.x, h.y);
+    if (move) { [mx, my] = move; h.weave = (h.weave || 0) + dt; }
+  }
+  w.x += mx;
+  w.y += my;
+  return false;
+}
+
+export function flySuit(w, dt, threats = []) {
   // Fly out from the launch point, then follow the path at its own speed.
-  const vx = w.patrolX + dx - w.x, vy = w.patrolY + dy - w.y;
-  const k = Math.min(1, TRANSIT_SPEED * dt / (Math.hypot(vx, vy) || 1));
-  w.x += vx * k;
-  w.y += vy * k;
+  const phase = w.phase + dt * 2.2;
+  const [tx, ty] = patrolPoint(w, phase);
+  let mx = tx - w.x, my = ty - w.y;
+  const dist = Math.hypot(mx, my);
+  const step = (w.dodged ? DODGE.back : TRANSIT_SPEED) * dt;
+  const k = Math.min(1, step / (dist || 1));
+  mx *= k; my *= k;
+
+  const move = sidestep(w, mx, my, dt, threats, WORLD_H / 2, w.patrolX, w.patrolY);
+  if (move) {
+    [mx, my] = move;
+    // The patrol waits where it was, so the suit rejoins it instead of chasing it.
+    w.dodged = true;
+  } else {
+    w.phase = phase;
+    if (k === 1) w.dodged = false;
+  }
+  w.x += mx;
+  w.y += my;
 }
 
 export function suitSnapshot(p) {

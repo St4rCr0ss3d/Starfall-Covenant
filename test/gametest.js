@@ -7253,8 +7253,8 @@ function rollOffersHas(player, risky) {
   const near = (a, b) => Math.abs(a - b) < 1e-7;
   {
     const { g, p, tap } = launch();
-    ok('Mecha-Man starts with 10% less damage and fire rate than Scout',
-      near(p.stats.damage, 1.36 * .9) && near(p.stats.fireRate, 6.5 * .9));
+    ok('Mecha-Man starts with a lighter, slower gun than Scout',
+      near(p.stats.damage, 1.2) && near(p.stats.fireRate, 5.9));
     g.applyUpgrade(p, getUpgrade('hp1'));
     p.x = 55; p.y = 100;
     tap(); tap(); tap(); tap();
@@ -7288,11 +7288,42 @@ function rollOffersHas(player, risky) {
       fresh.suit === suits[3].suit && (fresh.patrolX !== centers[3][0] || fresh.patrolY !== centers[3][1]));
   }
   {
+    const { g, p, tap } = launch();
+    // Park one suit on its patrol, then put a threat on top of it.
+    const parked = setup => {
+      g.ebullets.length = 0; g.enemies.length = 0; p.wing.length = 0;
+      p.mecha.suits.forEach(s => { if (s !== p.mecha.pilot) s.state = 'reserve'; });
+      tap();
+      const w = p.wing[0];
+      w.patrolX = WORLD_W / 2; w.patrolY = WORLD_H * 0.75;
+      for (let i = 0; i < 120; i++) g.stepWingmen(p, DT, false);
+      p.x = 60; p.y = WORLD_H - 60; w.invuln = 0;
+      setup(w);
+      for (let i = 0; i < 150; i++) { g.stepWingmen(p, DT, false); g.stepBullets(DT); g.collide(); }
+      return w;
+    };
+    let survived = 0;
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      const w = parked(q => g.spawnEnemyBullet(q.x - Math.cos(a) * 200, q.y - Math.sin(a) * 200, a, 300));
+      survived += p.wing.includes(w);
+    }
+    ok('a deployed suit sidesteps a lone bullet from any side', survived === 8, `${survived}/8`);
+    const w = parked(q => g.spawnEnemyBullet(q.x, q.y - 200, Math.PI / 2, 300));
+    for (let i = 0; i < 240; i++) g.stepWingmen(p, DT, false);
+    ok('a suit rejoins its patrol after a dodge', !w.dodged &&
+      Math.abs(w.x - w.patrolX) <= 113 && Math.abs(w.y - w.patrolY) <= 75);
+    const lost = parked(q => {
+      for (let i = -20; i <= 20; i++) g.spawnEnemyBullet(q.x + i * 16, q.y - 200, Math.PI / 2, 300);
+    });
+    ok('a solid wall of fire still brings a suit down', !p.wing.includes(lost));
+  }
+  {
     const { g, p, tap, snap } = launch();
-    ok('Mecha-Man starts with one HP, Redshift and three spare suits',
-      p.hp === 1 && p.stats.ramp && snap().suits.model === 'Mk-38' && snap().suits.reserve === 3);
-    ok('Mecha-Man starts with one counted Missile Pods stack without Twinned Charge',
-      p.stats.missilePods === 1 && p.upgradeCounts.missilepods === 1 && !p.upgradeCounts.crit2 &&
+    ok('Mecha-Man starts with one HP, Lance Rounds and three spare suits',
+      p.hp === 1 && p.stats.pierce === 1 && snap().suits.model === 'Mk-38' && snap().suits.reserve === 3);
+    ok('Mecha-Man starts with one counted Missile Pods stack, plus the one built into Mk-38',
+      p.mecha.base.missilePods === 1 && p.stats.missilePods === 2 && p.upgradeCounts.missilepods === 1 && !p.upgradeCounts.crit2 &&
       p.upgradeList.filter(u => u.id === 'missilepods').length === 1);
     ok('an empty salvo costs nothing', !g.useAbility(1) && p.charges === 1);
     tap(); tap(); tap(); tap();
@@ -7375,15 +7406,39 @@ function rollOffersHas(player, risky) {
     for (let i = 0; i < 190; i++) g.stepPlayers(DT, false);
     ok('crew respawn keeps the pilot at one HP', p.alive && p.hp === 1 && g.lives === 2);
   }
+  {
+    // A suit crossing 400px to a wreck, with `setup` putting something in the way.
+    const fly = setup => {
+      const { g, p, tap } = launch();
+      tap();
+      const w = p.wing[0];
+      p.x = 300; p.y = WORLD_H * 0.7;
+      w.x = 700; w.y = p.y; w.invuln = 0;
+      g.hurtPlayer(p, 1);
+      setup(g, p, w);
+      let t = 0;
+      for (; t < 600 && !p.alive && p.wing.length; t++) { g.stepHulls(DT); g.stepBullets(DT); g.collide(); }
+      return { p, t };
+    };
+    // This shot meets the straight-line flight path halfway across.
+    const crossed = fly((g, p) => g.spawnEnemyBullet(500, p.y - 200, Math.PI / 2, 360));
+    ok('a rescuer dodges a shot crossing its path and still reaches the wreck', crossed.p.alive);
+    const wall = fly((g, p) => {
+      for (let i = -30; i <= 30; i++) g.spawnEnemyBullet(500, p.y + i * 16, 0, 200);
+    });
+    ok('a solid wall of fire still stops a rescuer', !wall.p.alive && !wall.p.wing.length);
+    const camped = fly((g, p) => g.enemies.push({ id: g.id(), x: p.x, y: p.y, hp: 1e9, r: 40, state: 'orbit' }));
+    ok('an enemy parked on the wreck cannot stall a rescue forever', camped.t < 300, `${camped.t} ticks`);
+  }
   const kits = [
-    ['Mk-007', [125,75,75,60,100,80,120], s => s.phantom === 0.2],
+    ['Mk-14', [120,75,75,60,100,80,120], s => s.phantom === 0.2],
     ['Mk-1', [75,120,75,100,75,120,100], s => s.warheads === 1 && s.fragments === 1],
     ['Mk-44', [70,100,80,130,60,120,75], s => s.shieldMax === 1],
-    ['Mk-42', [100,75,75,100,100,100,100], s => s.homing === 0.75],
-    ['Mk-3', Array(7).fill(90), s => s.frenzy === 0.3],
-    ['DRN-001', Array(7).fill(80), s => s.magnet === 1.7],
-    ['DRN-002', Array(7).fill(80), s => s.wingDmg === 1.3],
-    ['DRN-003', [80,80,80,80,80,100,100], s => s.dashDist === 1 && s.dashCd === 2.5],
+    ['Mk-42', [80,72,72,60,75,100,100], s => s.homing === 0.75],
+    ['Mk-3', [100,90,95,110,90,90,90], s => s.frenzy === 0.15],
+    ['Mk-50', [90,90,70,80,90,110,80], s => s.magnet === 1.7 && s.dashDamage === 6],
+    ['Mk-2', [90,80,80,70,80,110,80], s => s.wingDmg === 1.3 && s.bond === 0.12],
+    ['Mk-7', [100,80,80,70,80,80,130], s => s.dashDist === 1.3 && s.dashCd === 2],
   ];
   for (const [model, pct, kit] of kits) {
     const { g, p, tap } = launch();
@@ -7395,7 +7450,7 @@ function rollOffersHas(player, risky) {
     g.applyUpgrade(p, getUpgrade('speed1'));
     const keys = ['speed','damage','fireRate','bulletSize','bulletSpeed','dashCd','dashDist'];
     ok(model + ' applies its kit once over permanent refits', kit(p.stats) && !p.stats.ramp &&
-      p.stats.maxHp === 4 && p.hp === 1 && near(p.stats.damage, 1.224 * 1.2 * pct[1] / 100) &&
+      p.stats.maxHp === 4 && p.hp === 1 && near(p.stats.damage, 1.2 * 1.2 * pct[1] / 100) &&
       keys.every((key, i) => near(p.stats[key], p.mecha.base[key] * pct[i] / 100)));
     if (model === 'Mk-42') {
       g.applyUpgrade(p, getUpgrade('frenzy'));
@@ -7403,7 +7458,7 @@ function rollOffersHas(player, risky) {
       tap();
       g.stepSuitGuns(p, DT, 1, false, [p]);
       ok('suit guns scale with Mk-42, Overcharged Coils and active Frenzy',
-        near(1 / p.wing[0].fireT, 5.85 * .75 * .95 * 1.15 * .41));
+        near(1 / p.wing[0].fireT, 5.9 * .72 * .95 * 1.15 * .41));
     }
     if (model === 'Mk-44') {
       for (let i = 0; i < 2; i++) { p.invuln = 0; g.hurtPlayer(p, 1); }
