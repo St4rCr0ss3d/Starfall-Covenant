@@ -9,7 +9,7 @@ import { HUD_MECHANICS, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from '../public/pr
 export const ABILITIES = {
   salvo: {
     id: 'salvo', name: 'Solar Salvo',
-    desc: 'Each deployed suit beams forward for 3s, dealing 250% of its own damage every 0.25s. Tap E to deploy, hold E to recall.',
+    desc: 'Each deployed suit beams forward for 3s, dealing 250% of its own damage every 0.25s.',
   },
   freeze: {
     id: 'freeze', name: 'Stasis Wash',

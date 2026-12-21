@@ -299,7 +299,11 @@ Max hull sets the size of the suit roster. Each point of repair brings one
 destroyed suit back to reserve. New suits draw from the unused models first.
 
 Tap **E** to deploy the next suit. Hold **E** to recall the most recently deployed
-suit every 0.4 seconds. Each deployment sends a suit to a random patrol point in
+suit every 0.4 seconds. The top-right HUD shows each model in its own slot.
+**YOU** marks your current suit. Blue marks the next suit to launch and the
+rest of your reserves, yellow marks deployed suits, and red marks lost suits.
+
+Each deployment sends a suit to a random patrol point in
 the bottom half of the arena. It flies a figure eight, circle, horizontal line
 or diagonal line around that fixed point. Each suit fires at **41% of its own
 upgraded fire rate**. All suits share the upgrades you earn during the run.

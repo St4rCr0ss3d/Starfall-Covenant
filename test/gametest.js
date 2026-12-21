@@ -7450,6 +7450,8 @@ function rollOffersHas(player, risky) {
       p.mecha.base.missilePods === 1 && p.stats.missilePods === 2 && p.upgradeCounts.missilepods === 1 && !p.upgradeCounts.crit2 &&
       p.upgradeList.filter(u => u.id === 'missilepods').length === 1);
     ok('an empty salvo costs nothing', !g.useAbility(1) && p.charges === 1);
+    ok('Solar Salvo describes the beams without deployment controls',
+      ABILITIES.salvo.desc.includes('250%') && !/\bE\b|recall/i.test(ABILITIES.salvo.desc));
     tap(); tap(); tap(); tap();
     ok('a tap deploys one available suit and never the pilot',
       p.wing.length === 3 && p.wing.every(w => w.r === squadRadius(1)) && snap().suits.reserve === 0);
@@ -7460,6 +7462,9 @@ function rollOffersHas(player, risky) {
     for (let i = 0; i < 24; i++) g.stepPlayers(DT, false);
     g.setSuitHeld(1, false);
     ok('releasing a hold leaves hired escorts and does not redeploy', snap().suits.flying === 1 && p.wing.length === 2);
+    ok('the HUD lists the roster in hangar order and excludes hired escorts',
+      snap().suits.roster.map(([model, state]) => model + '/' + state).join() ===
+      p.mecha.suits.map((s, i) => s.model + '/' + ['pilot', 'wing', 'reserve', 'reserve'][i]).join());
     g.applyUpgrade(p, getUpgrade('wingdmg'));
     g.applyUpgrade(p, getUpgrade('projector'));
     g.killWingman(p, p.wing.find(w => !w.suit));
@@ -7520,7 +7525,10 @@ function rollOffersHas(player, risky) {
     ok('the rescuer becomes the pilot and spends no lives', p.alive && p.mecha.pilot === rescue &&
       p.hp === 1 && p.wing.length === 1 && !g.hulls.length && g.lives === 0 && snap().suits.total === 3);
     ok('the starter Missile Pods stack survives a suit transfer', p.stats.missilePods === 1);
+    ok('a rescue moves the pilot marker and leaves the destroyed suit in its slot',
+      snap().suits.roster.map(([, state]) => state).join() === 'lost,wing,pilot,reserve');
     g.healPlayer(p);
+    ok('repair returns the lost slot to ready', snap().suits.roster[0].join() === 'Mk-38,reserve');
     ok('healing returns a destroyed model to reserve', snap().suits.total === 4 && snap().suits.reserve === 2);
   }
   {

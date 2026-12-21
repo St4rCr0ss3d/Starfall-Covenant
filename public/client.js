@@ -1466,6 +1466,40 @@ function drawSectorChart(level) {
   ctx.fillText('THRONE', x - 22, 13);
 }
 
+// Keep roster slots fixed through launches, losses, repairs and rescues.
+const SUIT_STATUS = {
+  pilot: ['pilot', 'YOU'], wing: ['out', 'OUT'], reserve: ['rdy', 'READY'],
+  next: ['rdy', 'NEXT'], lost: ['gone', 'LOST'],
+};
+
+function updateSuitBay(suits) {
+  const roster = suits?.roster || [];
+  const key = roster.join('|');
+  if (hudLast.suitBay === key) return;
+  hudLast.suitBay = key;
+  const bay = $('#suitBay');
+  bay.classList.toggle('on', roster.length > 0);
+  const next = roster.findIndex(([, state]) => state === 'reserve');
+  bay.innerHTML = roster.map(([model, state], i) => {
+    const [cls, label] = SUIT_STATUS[i === next ? 'next' : state];
+    return `<div class="suit-slot ${cls}"><canvas width="76" height="64" aria-hidden="true"></canvas>` +
+      `<b>${model}</b><small><i class="${cls}"></i>${label}</small></div>`;
+  }).join('');
+
+  // Paint the same armor as the battlefield once per roster change.
+  const previous = renderer.ctx;
+  bay.querySelectorAll('canvas').forEach((cv, i) => {
+    const style = suitStyle(roster[i][0]);
+    const ctx = cv.getContext('2d');
+    const scale = .85 * style.scale;
+    ctx.translate(cv.width / 2, cv.height / 2 - 4);
+    ctx.scale(scale, scale);
+    renderer.ctx = ctx;
+    renderer.drawFlightArmor(0, style);
+  });
+  renderer.ctx = previous;
+}
+
 function updateHud(s) {
   updateHudVisibility();
   if (!s || !panelsVisible()) return;
@@ -1516,9 +1550,9 @@ function updateHud(s) {
   if (suits) $('#hullSuits').style.color = suitStyle(suits.model).highlight;
   setText('#hullSuits', suits
     ? `${suits.kit || ''}${suits.armor ? ' · +1 ARMOR' : ''}\n` +
-      `${suits.total}/${suits.cap} SUITS · ${suits.flying} OUT · ${suits.reserve} READY\n` +
-      `E deploy${suits.next ? ' ' + suits.next : ''} · Hold E recall`
+      `${suits.total}/${suits.cap} SUITS · ${suits.flying} OUT · ${suits.reserve} READY`
     : '');
+  updateSuitBay(suits);
 
   // hull pips + shield
   if (me && hudLast.hull !== `${me.h}/${me.m}`) {

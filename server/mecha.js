@@ -304,6 +304,7 @@ export function suitSnapshot(p) {
   const { pilot, suits, armor } = p.mecha;
   return {
     model: pilot.model, kit: p.mecha.kitName, armor, total: hullCount(p), cap: suits.length,
+    roster: suits.map(s => [s.model, s.state]),
     next: suits.find(s => s.state === 'reserve')?.model,
     reserve: suits.filter(s => s.state === 'reserve').length,
     flying: suits.filter(s => s.state === 'wing').length,

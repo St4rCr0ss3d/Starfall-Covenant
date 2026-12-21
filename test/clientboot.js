@@ -633,19 +633,37 @@ ok('all four hulls, an arc barrier, a death mark and a rail fragment render toge
 }
 
 {
+  const bay = el('#suitBay');
+  const art = [];
+  bay.querySelectorAll = () => Array.from(bay.innerHTML.matchAll(/<canvas /g), () => {
+    const cv = makeEl();
+    art.push(cv);
+    return cv;
+  });
   const me = { ...snap().s.ps[0], s: 'mecha', h: 1, m: 1, ab: 'salvo',
-    suits: { model: 'Mk-38', total: 4, cap: 4, flying: 1, reserve: 2 },
+    suits: { model: 'Mk-38', total: 4, cap: 4, flying: 1, reserve: 2,
+      roster: [['Mk-38', 'pilot'], ['Mk-44', 'wing'], ['Mk-3', 'reserve'], ['Mk-42', 'reserve']] },
     wg: [[71, 600, 690, 0, 'Mk-44', 2.4, 1, 1]] };
   recv(snap({ ps: [me] }));
   await new Promise(r => setTimeout(r, 220));
   ok('Mecha-Man shows the occupied model and deployed and reserve counts',
     el('#hullName').textContent.includes('Mk-38') && el('#hullSuits').textContent.includes('1 OUT · 2 READY'));
+  ok('each suit gets its own painted icon and a status under the portrait',
+    bay.classList.contains('on') && art.length === 4 && art.every(cv => cv.getContext().__ops.ops > 0) &&
+    /Mk-38.*YOU.*Mk-44.*OUT.*Mk-3.*NEXT.*Mk-42.*READY/.test(bay.innerHTML));
+  recv(snap({ ps: [{ ...me, wg: [], suits: { ...me.suits, total: 3, flying: 0,
+    roster: [['Mk-38', 'pilot'], ['Mk-44', 'lost'], ['Mk-3', 'reserve'], ['Mk-42', 'reserve']] } }] }));
+  await new Promise(r => setTimeout(r, 220));
+  ok('a lost suit keeps its place and shows a red indicator',
+    /Mk-44.*class="gone".*LOST.*Mk-3/.test(bay.innerHTML) && !bay.innerHTML.includes('OUT'));
   const start = sent.length;
   for (const type of ['keydown', 'keyup']) fireWindow(type, { code: 'KeyE', preventDefault() {} });
   const edges = sent.slice(start).filter(m => m.t === 'suit' || m.t === 'ability');
   ok('E sends just the suit controls on Mecha-Man',
     edges.length === 2 && edges.every(m => m.t === 'suit') && edges[0].held === 1 && edges[1].held === 0);
   recv(snap());
+  await new Promise(r => setTimeout(r, 220));
+  ok('the suit roster clears on switching ships', !bay.classList.contains('on') && bay.innerHTML === '');
 }
 fireWindow('keydown', { code: 'KeyQ', preventDefault() {} });
 await new Promise(r => setTimeout(r, 20));
