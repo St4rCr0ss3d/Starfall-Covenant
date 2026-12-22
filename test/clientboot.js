@@ -1027,6 +1027,22 @@ ok('server errors surface as a toast', el('#toast').textContent.includes('Room i
   ok('Esc again resumes', !el('#menu').classList.contains('on') && sent.findLast(m => m.t === 'pause')?.v === 0);
   recv({ t: 'paused', v: false });
 
+  const touch = (x, y) => ({ pointerType: 'touch', pointerId: 5, clientX: x, clientY: y, preventDefault() {} });
+  el('#optMouse').checked = false; el('#optMouse').dispatch('change', {});
+  el('#game').dispatch('pointerdown', touch(200, 600));
+  await wait(40);
+  ok('a thumb at rest fires without moving', lastInput().f === 1 && !lastInput().sx && !lastInput().sy);
+  fireWindow('pointermove', touch(240, 600));
+  await wait(40);
+  ok('a short push is full speed', lastInput().sx === 1 && lastInput().tx === undefined, JSON.stringify(lastInput()));
+  fireWindow('pointermove', touch(500, 600));
+  fireWindow('pointermove', touch(440, 600));
+  await wait(40);
+  ok('and turning back answers at once, however far the thumb had gone', lastInput().sx < -0.4, JSON.stringify(lastInput()));
+  fireWindow('pointerup', touch(440, 600));
+  await wait(40);
+  ok('lifting the thumb stops the ship and the gun', !lastInput().sx && lastInput().f === 0);
+
   const button = i => ({ pressed: i, value: i ? 1 : 0 });
   let gp = { axes: [0.6, 0, 0, 0], buttons: Array.from({ length: 16 }, (_, i) => button(i === 0)) };
   const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

@@ -455,11 +455,13 @@ function releaseAll() {
   if (abilityKeys.size && state.room) send({ t: 'ability', held: 0 });
   abilityKeys.clear(); keys.clear();
   held.f.clear(); held.dash.clear();
-  aim.x = null; aim.finger = null; pad.sx = pad.sy = 0;
+  aim.x = null; pad.sx = pad.sy = 0;
+  dropStick();
 }
 
 // --- steering without keys -----------------------------------------------
-const aim = { x: null, y: null, finger: null, dx: 0, dy: 0 };   // a point to fly to
+const aim = { x: null, y: null };       // a point to fly to
+const thumb = { id: null, ox: 0, oy: 0, x: 0, y: 0 };   // the on-screen joystick
 const pad = { sx: 0, sy: 0, was: [], used: false, spot: null };
 
 /** The input packet, which is also what local prediction flies on. */
@@ -471,6 +473,7 @@ function currentInput() {
     ab: keys.has('ab') ? 1 : 0,
   };
   if (pad.sx || pad.sy) { inp.sx = pad.sx; inp.sy = pad.sy; }
+  else if (thumb.id != null) { inp.sx = thumb.x; inp.sy = thumb.y; }
   else if (aim.x != null) { inp.tx = aim.x; inp.ty = aim.y; }
   return inp;
 }
@@ -490,22 +493,47 @@ function aimAt(x, y) {
 
 const field = $('#game');
 const MOUSE = { 0: 'f', 1: 'ab', 2: 'dash' };
-field.addEventListener('pointerdown', e => {
-  if (!flying()) return;
-  if (e.pointerType === 'touch') {
-    if (aim.finger != null) return;
-    // Dragging moves the ship by as much as the finger moves, from wherever it
-    // lands, so a hand never has to cover the ship it is flying.
-    const me = state.predict || state.latest?.ps.find(p => p.i === state.id);
-    if (!me) return;
-    const w = toWorld(e);
-    aim.finger = e.pointerId; aim.dx = me.x - w.x; aim.dy = me.y - w.y;
-    aimAt(me.x, me.y);
-    hold('f', 'touch', true);
-    field.setPointerCapture?.(e.pointerId);
-    e.preventDefault();
-    return;
+
+// --- the on-screen joystick -----------------------------------------------
+// It appears under the thumb wherever that lands. Pushing past the rim drags
+// the base along, so turning back always answers at once rather than after the
+// thumb has travelled all the way home. Holding it also fires.
+const STICK_REACH = 38;       // css px from centre to full speed
+const STICK_DEAD = 0.14;
+
+function moveStick(cx, cy) {
+  let dx = cx - thumb.ox, dy = cy - thumb.oy;
+  const d = Math.hypot(dx, dy);
+  if (d > STICK_REACH) {
+    const over = (d - STICK_REACH) / d;
+    thumb.ox += dx * over; thumb.oy += dy * over;
+    dx -= dx * over; dy -= dy * over;
   }
+  const n = Math.min(1, d / STICK_REACH);
+  const k = n < STICK_DEAD ? 0 : (n - STICK_DEAD) / (1 - STICK_DEAD) / (Math.hypot(dx, dy) || 1);
+  thumb.x = Math.round(dx * k * 100) / 100;
+  thumb.y = Math.round(dy * k * 100) / 100;
+  const el = $('#thumbstick');
+  el.style.left = `${thumb.ox}px`; el.style.top = `${thumb.oy}px`;
+  $('#thumbknob').style.transform = `translate(${dx}px,${dy}px)`;
+}
+function dropStick() {
+  if (thumb.id == null) return;
+  thumb.id = null; thumb.x = thumb.y = 0;
+  hold('f', 'touch', false);
+  const el = $('#thumbstick');
+  el.classList.remove('on');
+  el.style.left = el.style.top = $('#thumbknob').style.transform = '';
+}
+
+field.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch' || thumb.id != null || !flying()) return;
+  thumb.id = e.pointerId; thumb.ox = e.clientX; thumb.oy = e.clientY;
+  $('#thumbstick').classList.add('on');
+  moveStick(e.clientX, e.clientY);
+  hold('f', 'touch', true);
+  field.setPointerCapture?.(e.pointerId);
+  e.preventDefault();
 });
 function mouseButton(button, on) {
   const action = MOUSE[button];
@@ -519,22 +547,16 @@ field.addEventListener('mousedown', e => {
 addEventListener('mouseup', e => mouseButton(e.button, false));
 addEventListener('pointermove', e => {
   if (e.pointerType === 'touch') {
-    if (e.pointerId !== aim.finger) return;
-    const w = toWorld(e);
-    aimAt(w.x + aim.dx, w.y + aim.dy);
+    if (e.pointerId === thumb.id) moveStick(e.clientX, e.clientY);
   } else if (opts.mouse && flying()) {
     const w = toWorld(e);
     aimAt(w.x, w.y);
   }
 });
-const liftFinger = e => {
-  if (e.pointerId !== aim.finger) return;
-  aim.finger = null; aim.x = null;
-  hold('f', 'touch', false);
-};
+const liftFinger = e => { if (e.pointerId === thumb.id) dropStick(); };
 addEventListener('pointerup', liftFinger);
 addEventListener('pointercancel', liftFinger);
-field.addEventListener('contextmenu', e => { if (opts.mouse || aim.finger != null) e.preventDefault(); });
+field.addEventListener('contextmenu', e => { if (opts.mouse || thumb.id != null) e.preventDefault(); });
 
 // on-screen buttons, shown once a finger has touched the screen
 addEventListener('pointerdown', e => {
@@ -708,7 +730,7 @@ addEventListener('keydown', e => {
   } else if (MAP[e.code]) {
     keys.add(MAP[e.code]);
     // flying by hand drops the cursor until the mouse moves again
-    if ('lrud'.includes(MAP[e.code]) && aim.finger == null) aim.x = null;
+    if ('lrud'.includes(MAP[e.code])) aim.x = null;
     e.preventDefault();
   }
   if ($('#screen-draft').classList.contains('active')) {

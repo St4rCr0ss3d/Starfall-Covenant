@@ -59,7 +59,9 @@ until the mouse next moves.
 or the right bumper uses your ability, `Y` works the suits and `Start` opens the menu. The same
 stick and `A` work the menus, drafts and shop.
 
-**Touch.** Drag anywhere on the field to fly and fire. Buttons cover dash, ability and suits.
+**Touch.** Put a thumb anywhere on the field and a joystick appears under it. A short push is
+full speed, and the ship fires for as long as you hold it; rest in the middle to fire while
+standing still. Buttons cover dash, ability and suits.
 
 No way of flying is faster than another: the server turns them all into the same heading and
 moves the ship at its own speed.
