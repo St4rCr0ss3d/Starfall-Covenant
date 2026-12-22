@@ -18,6 +18,7 @@
       <div class="racecrew own"><span>YOUR CREW</span><b id="raceOwnText"></b><i><u id="raceOwnBar"></u></i></div>
       <div class="racecrew rival"><span>RIVAL CREW</span><b id="raceRivalText"></b><i><u id="raceRivalBar"></u></i></div>
       <small id="raceDetail"></small>
+      <small id="raceEffects"></small>
     </section>
     <section class="hudblock">
       <h4>SECTOR CHART</h4>
@@ -244,6 +245,12 @@
       <h2>CREW ASSEMBLY</h2>
       <div class="codebig">CODE <b id="roomCode">----</b><button class="btn tiny" id="btnCopy">COPY</button></div>
       <div class="crew" id="crewList"></div>
+      <div id="crewPreference" hidden>
+        <b>YOUR CREW</b>
+        <button type="button" data-team="auto">Auto</button>
+        <button type="button" data-team="0">Crew A</button>
+        <button type="button" data-team="1">Crew B</button>
+      </div>
       <div class="lobbyrules">
         <div class="rulegroup">
           <h3>DIFFICULTY</h3>
@@ -277,6 +284,20 @@
         <div id="salvageCards"></div>
       </div>
       <div class="crewpicks" id="crewPicks"></div>
+    </div>
+  </section>
+
+  <section class="screen" id="screen-sabotage">
+    <div class="panel wide sabotage">
+      <h2>THRONE RACE <small id="sabotageTimer"></small></h2>
+      <h3 id="sabotageTitle"></h3>
+      <p>Pick one penalty for the rival crew. The first selection by your crew locks it in. The timer picks at random.</p>
+      <div class="attacktabs">
+        <button id="attackCrew">CREW DEBUFFS</button>
+        <button id="attackPilot">PILOT CURSES</button>
+      </div>
+      <p class="hint" id="sabotageHint"></p>
+      <div id="sabotageChoices"></div>
     </div>
   </section>
 

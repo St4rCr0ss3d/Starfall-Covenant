@@ -5,6 +5,8 @@
 //   node test/gametest.js
 // ---------------------------------------------------------------------------
 import { Game, ARCHETYPES, EF } from '../server/game.js';
+import { CURSES, hitFrames, reviveFrames } from '../server/curses.js';
+import { linkRace, raceTeams, raceDock, sabotage, sabotageChoices } from '../server/race.js';
 
 /** Enemy booleans travel packed in `q` — unpack one the way the client does. */
 const wire = e => ({
@@ -619,8 +621,9 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
     first(ENEMY_KIND.MAULER) === 16 && ARCHETYPES[ENEMY_KIND.MAULER].fire === 0 &&
     ARCHETYPES[ENEMY_KIND.MAULER].hp > ARCHETYPES[ENEMY_KIND.TANK].hp &&
     ARCHETYPES[ENEMY_KIND.MAULER].dive > ARCHETYPES[ENEMY_KIND.GRUNT].dive);
-  ok('Tanks have 10 base HP, Bastions and Mine Layers have 8',
-    ARCHETYPES[ENEMY_KIND.TANK].hp === 10 && ARCHETYPES[ENEMY_KIND.BASTION].hp === 8 &&
+  ok('Elites have 18 base HP, Tanks 11, Bastions 9 and Mine Layers 8',
+    ARCHETYPES[ENEMY_KIND.ELITE].hp === 18 &&
+    ARCHETYPES[ENEMY_KIND.TANK].hp === 11 && ARCHETYPES[ENEMY_KIND.BASTION].hp === 9 &&
     ARCHETYPES[ENEMY_KIND.MINE_LAYER].hp === 8);
   for (const [difficulty, rows] of [['easy', 4], ['normal', 5], ['hard', 5]]) {
     const gg = new Game({ seed: 12345, difficulty });
@@ -2302,12 +2305,11 @@ function rollOffersHas(player, risky) {
   }
   {
     const [g, p] = mk();
-    g.applyUpgrade(p, getUpgrade('megaphone'));
     const front = g.spawnEnemyBullet(p.x + 100, p.y - 90, Math.PI / 2, 200);
     const rear = g.spawnEnemyBullet(p.x + 100, p.y + 50, Math.PI / 2, 200);
     g.stepBullets(DT);
-    ok('the Megaphone pulls only rounds ahead of the pilot',
-      front.x < p.x + 100 && rear.x === p.x + 100 && getUpgrade('megaphone').max === 1);
+    ok('ordinary enemy rounds stay on course on both sides of a pilot',
+      front.x === p.x + 100 && rear.x === p.x + 100);
   }
 
   // burn
@@ -2538,12 +2540,13 @@ function rollOffersHas(player, risky) {
     preator15 > warden5 * 4 && vizier25 > preator15 * 1.5 && emperor26 > vizier25 * 1.5,
     `warden ${warden5}, preator ${preator15}, vizier ${vizier25}, emperor ${emperor26}`);
   ok('the Emperor gets 25 increments of Normal HP growth for three pilots',
-    emperor26 === Math.round(BOSSES.emperor.baseHp * 3.5 * 1.6), `${emperor26} hp`);
+    emperor26 === Math.round(BOSSES.emperor.baseHp * 3.5 * 1.5), `${emperor26} hp`);
   ok('the later bosses carry far more health at the base',
     BOSSES.preator.baseHp > 400 && BOSSES.vizier.baseHp > 500 && BOSSES.emperor.baseHp > 1500,
     `preator ${BOSSES.preator.baseHp}, vizier ${BOSSES.vizier.baseHp}, emperor ${BOSSES.emperor.baseHp}`);
-  ok('boss health scales with crew size',
-    hpOf(15, 4) > hpOf(15, 1) * 1.4, `${hpOf(15, 1)} solo vs ${hpOf(15, 4)} at four`);
+  const soloHp = hpOf(15, 1);
+  ok('boss health increases by 25% of solo HP per additional pilot',
+    [1, 1.25, 1.5, 1.75].every((factor, i) => hpOf(15, i + 1) === Math.round(soloHp * factor)));
 
   // and they press harder
   const shotsIn = (sector, secs = 20) => {
@@ -3381,9 +3384,9 @@ function rollOffersHas(player, risky) {
     ok('sector 25 fields two Viziers', viz.length === 2);
     ok('they start apart', Math.abs(viz[0].x - viz[1].x) > 300,
       `${Math.round(Math.abs(viz[0].x - viz[1].x))}px apart`);
-    const solo = BOSSES.vizier.baseHp * 3.4 * 1.6;
+    const encounterHp = BOSSES.vizier.baseHp * 3.4 * 1.5;
     ok('each Vizier receives 62% of the scaled encounter HP',
-      viz.every(e => e.maxHp === Math.round(solo * 0.62)), `${viz[0].maxHp} hp each`);
+      viz.every(e => e.maxHp === Math.round(encounterHp * 0.62)), `${viz[0].maxHp} hp each`);
     const previous = jumpTo(makeGame(3), 20, { buff: false }).enemies.find(e => e.isBoss);
     ok('the twins together outlast the preceding boss',
       viz[0].maxHp + viz[1].maxHp > previous.maxHp);
@@ -3485,6 +3488,8 @@ function rollOffersHas(player, risky) {
     const g = makeGame(3);
     jumpTo(g, 26, { buff: false });
     g.phase = PHASE.COMBAT;
+    // Only count the Emperor's own packs, not scheduled Sorcerer arrivals.
+    g.spawnQueue = g.spawnQueue.filter(q => q.kind !== ENEMY_KIND.SORCERER);
     const b = g.enemies.find(e => e.isBoss);
     ok('the Emperor starts in its first stage', b.stage === 1);
     const firstBar = b.maxHp;
@@ -3508,6 +3513,7 @@ function rollOffersHas(player, risky) {
     let waves = 0;
     fight(g, 60, gg => {
       for (const e of gg.events) if (e.t === 'incoming') waves++;
+      gg.events.length = 0;
       b.hp = Math.max(b.hp, b.maxHp * 0.9);      // keep it in stage two
       return waves >= 2;
     });
@@ -4246,16 +4252,16 @@ function rollOffersHas(player, risky) {
     g.addPlayer(2, 'B', 'scout', {}, 1);
     g.spawnLevel(21);
     ok(difficulty + ' sector scaling keeps the multiplayer multiplier',
-      g.enemies.every(e => e.maxHp === Math.round(ARCHETYPES[e.kind].hp * (scale * 1.3))));
+      g.enemies.every(e => e.maxHp === Math.round(ARCHETYPES[e.kind].hp * (scale * 1.25))));
     g.enemies.length = 0;
     g.ambushBurst(3);
     ok(difficulty + ' sector scaling applies to the Emperor’s reinforcements',
-      g.enemies.length === 3 && g.enemies.every(e => e.maxHp === Math.round(ARCHETYPES[e.kind].hp * (scale * 1.3))));
+      g.enemies.length === 3 && g.enemies.every(e => e.maxHp === Math.round(ARCHETYPES[e.kind].hp * (scale * 1.25))));
     const boss = { id: 999, x: 640, y: 200 };
     ok(difficulty + ' summoned HP follows sector scaling and Splitter children stay at one HP',
       g.spawnMinion(boss).hp === Math.round(scale) && g.spawnMinion(boss, { orbit: true }).hp === Math.round(scale * 3) &&
       g.spawnMinion(boss, { weak: true }).hp === 1 &&
-      g.spawnPraetorian(boss, 0, 1).hp === Math.round(ARCHETYPES[ENEMY_KIND.PRAETORIAN].hp * (scale * 1.3)));
+      g.spawnPraetorian(boss, 0, 1).hp === Math.round(ARCHETYPES[ENEMY_KIND.PRAETORIAN].hp * (scale * 1.25)));
   }
 
   const at = (id, n) => {
@@ -7381,8 +7387,10 @@ function rollOffersHas(player, risky) {
   {
     const { g, p, tap } = launch();
     ok('Mecha-Man starts at 5.5 base DPS with slightly smaller rounds',
-      near(p.stats.damage, 1.1) && near(p.stats.fireRate, 5) && near(p.stats.bulletSize, .95) &&
-      near(hullDps('mecha'), 5.5) && near(shotRange(p.stats.bulletSize), 845.5));
+      near(p.stats.damage, 1.1) && near(p.stats.fireRate, 5) && near(p.stats.bulletSize, .9) &&
+      near(hullDps('mecha'), 5.5) && near(shotRange(p.stats.bulletSize), 801));
+    // Four simultaneous patrols require two extra hull points.
+    g.applyUpgrade(p, getUpgrade('hp1'));
     g.applyUpgrade(p, getUpgrade('hp1'));
     p.x = 55; p.y = 100;
     tap(); tap(); tap(); tap();
@@ -7472,27 +7480,29 @@ function rollOffersHas(player, risky) {
   }
   {
     const { g, p, tap, snap } = launch();
-    ok('Mecha-Man starts with one HP, Lance Rounds and three spare suits',
-      p.hp === 1 && p.stats.pierce === 1 && snap().suits.model === 'Mk-38' && snap().suits.reserve === 3);
+    ok('Mecha-Man starts with one HP, Lance Rounds and two spare suits',
+      p.hp === 1 && p.stats.pierce === 1 && snap().suits.model === 'Mk-38' &&
+      p.stats.maxHp === 3 && snap().suits.cap === 3 && snap().suits.reserve === 2);
     ok('Mecha-Man starts with one counted Missile Pods stack, plus the one built into Mk-38',
       p.mecha.base.missilePods === 1 && p.stats.missilePods === 2 && p.upgradeCounts.missilepods === 1 && !p.upgradeCounts.crit2 &&
       p.upgradeList.filter(u => u.id === 'missilepods').length === 1);
     ok('an empty salvo costs nothing', !g.useAbility(1) && p.charges === 1);
     ok('Solar Salvo describes the beams without deployment controls',
       ABILITIES.salvo.desc.includes('250%') && !/\bE\b|recall/i.test(ABILITIES.salvo.desc));
-    tap(); tap(); tap(); tap();
+    tap(); tap(); tap();
     ok('a tap deploys one available suit and never the pilot',
-      p.wing.length === 3 && p.wing.every(w => w.r === squadRadius(1)) && snap().suits.reserve === 0);
+      p.wing.length === 2 && p.wing.every(w => w.r === squadRadius(1)) && snap().suits.reserve === 0);
     g.addWingman(p);
     g.setSuitHeld(1, true);
     for (let i = 0; i < 24; i++) g.stepPlayers(DT, false);
-    ok('holding recalls a single suit at a time', snap().suits.flying === 2 && snap().suits.reserve === 1);
+    ok('holding recalls a single suit at a time', snap().suits.flying === 1 && snap().suits.reserve === 1);
     for (let i = 0; i < 24; i++) g.stepPlayers(DT, false);
     g.setSuitHeld(1, false);
-    ok('releasing a hold leaves hired escorts and does not redeploy', snap().suits.flying === 1 && p.wing.length === 2);
+    ok('releasing a hold leaves hired escorts and does not redeploy', snap().suits.flying === 0 && p.wing.length === 1);
+    tap();
     ok('the HUD lists the roster in hangar order and excludes hired escorts',
       snap().suits.roster.map(([model, state]) => model + '/' + state).join() ===
-      p.mecha.suits.map((s, i) => s.model + '/' + ['pilot', 'wing', 'reserve', 'reserve'][i]).join());
+      p.mecha.suits.map((s, i) => s.model + '/' + ['pilot', 'wing', 'reserve'][i]).join());
     g.applyUpgrade(p, getUpgrade('wingdmg'));
     g.applyUpgrade(p, getUpgrade('projector'));
     g.killWingman(p, p.wing.find(w => !w.suit));
@@ -7505,14 +7515,14 @@ function rollOffersHas(player, risky) {
     g.rng = () => 0.75;
     g.hurtPlayer(p, 1);
     ok('a failed evasion sacrifices the deployed suit instead of the pilot',
-      p.alive && snap().suits.total === 3 && !snap().fate);
+      p.alive && snap().suits.total === 2 && !snap().fate);
     g.applyUpgrade(p, getUpgrade('hp1'));
-    ok('max hull adds a working reserve without adding pilot HP', snap().suits.cap === 5 &&
-      snap().suits.total === 4 && snap().suits.reserve === 3 && p.hp === 1);
+    ok('max hull adds a working reserve without adding pilot HP', snap().suits.cap === 4 &&
+      snap().suits.total === 3 && snap().suits.reserve === 2 && p.hp === 1);
     g.beginStarbase();
     g.cores = 1000;
     ok('one dock repair rebuilds the lost suit and a second is refused',
-      g.starbaseState(p).hull === 4 && g.buy(1, 'svc:repair') && snap().suits.total === 5 &&
+      g.starbaseState(p).hull === 3 && g.buy(1, 'svc:repair') && snap().suits.total === 4 &&
       !g.buy(1, 'svc:repair') && p.hp === 1);
   }
   {
@@ -7524,7 +7534,7 @@ function rollOffersHas(player, risky) {
     const shot = g.pbullets[0];
     ok('deployed Mk-1 fires at 41% of its own rate with earned Escort Doctrine',
       near(p.wing[0].fireT, 1 / (0.41 * baseGun.fireRate * .75)) &&
-      near(shot.dmg, baseGun.damage * 1.2 * 1.3) && near(shot.r, 4.75));
+      near(shot.dmg, baseGun.damage * 1.2 * 1.3) && near(shot.r, 4.5));
     ok('Mk-1 carries its warhead and fragment but no Mk-38 pierce or bonus Missile Pods',
       shot.splash === .1 && shot.fragments === 1 && !shot.pierce && shot.spd === 675 &&
       p.wing[0].stats.missilePods === 1 && p.stats.missilePods === 2 && !p.stats.fragments);
@@ -7552,13 +7562,13 @@ function rollOffersHas(player, risky) {
       g.hulls.length === 1 && p.wing[1].x > p.x - 45 && p.wing[0].x === p.x + 90);
     for (let i = 0; i < 20; i++) g.stepHulls(DT);
     ok('the rescuer becomes the pilot and spends no lives', p.alive && p.mecha.pilot === rescue &&
-      p.hp === 1 && p.wing.length === 1 && !g.hulls.length && g.lives === 0 && snap().suits.total === 3);
+      p.hp === 1 && p.wing.length === 1 && !g.hulls.length && g.lives === 0 && snap().suits.total === 2);
     ok('the starter Missile Pods stack survives a suit transfer', p.stats.missilePods === 1);
     ok('a rescue moves the pilot marker and leaves the destroyed suit in its slot',
-      snap().suits.roster.map(([, state]) => state).join() === 'lost,wing,pilot,reserve');
+      snap().suits.roster.map(([, state]) => state).join() === 'lost,wing,pilot');
     g.healPlayer(p);
     ok('repair returns the lost slot to ready', snap().suits.roster[0].join() === 'Mk-38,reserve');
-    ok('healing returns a destroyed model to reserve', snap().suits.total === 4 && snap().suits.reserve === 2);
+    ok('healing returns a destroyed model to reserve', snap().suits.total === 3 && snap().suits.reserve === 1);
   }
   {
     const { g, p, tap } = launch();
@@ -7700,7 +7710,7 @@ function rollOffersHas(player, risky) {
     g.stepHulls(DT);
     g.applyUpgrade(p, getUpgrade('speed1'));
     ok(model + ' applies its kit once over permanent refits', kit(p.stats) && !p.stats.ramp &&
-      p.stats.maxHp === 4 && p.hp === 1 && near(p.stats.damage, baseGun.damage * 1.2 * pct[1] / 100) &&
+      p.stats.maxHp === 3 && p.hp === 1 && near(p.stats.damage, baseGun.damage * 1.2 * pct[1] / 100) &&
       keys.every((key, i) => near(p.stats[key], p.mecha.base[key] * pct[i] / 100)));
     if (model === 'Mk-42') {
       g.applyUpgrade(p, getUpgrade('frenzy'));
@@ -7880,6 +7890,190 @@ function rollOffersHas(player, risky) {
   ok('and so does a cursor past the edge of the field', edge.p.shield === 1);
   const dash = fly({ tx: 330, ty: 600, dash: 1 }, 0.15, (g, p) => { p.shipId = 'bulwark'; p.stats.rift = false; p.dashT = 0; });
   ok('a dash carries past a nearby cursor', dash.p.x > 380, `${dash.p.x.toFixed(0)}`);
+}
+
+// Throne Race and cursed contracts
+{
+  const lineup = raceTeams([{ id: 1 }, { id: 2, preference: 0 }, { id: 3, preference: 1 }]);
+  ok('automatic pilot fills the remaining 2v1 seat', lineup.valid && lineup.teams.get(1) === 0);
+  ok('explicit preferences cannot leave a crew empty or create 3v1',
+    !raceTeams([1, 2].map(id => ({ id, preference: 0 }))).valid &&
+    !raceTeams([1, 2, 3, 4].map(id => ({ id, preference: +(id === 1) }))).valid);
+  const lineupFor = prefs => raceTeams(prefs.map((preference, id) => ({ id, preference })));
+  for (const size of [5, 6]) {
+    const balanced = lineupFor([1, 1, 1, null, null, null].slice(0, size));
+    ok(size + ' racers preserve preferences and fill the other crew automatically',
+      balanced.valid && [...balanced.teams].every(([id, team]) => team === +(id < 3)));
+    ok(size + ' racers cannot put four on one side',
+      !lineupFor([0, 0, 0, 0, null, null].slice(0, size)).valid);
+  }
+  ok('a seventh race pilot cannot launch', !lineupFor(Array(7).fill(null)).valid);
+  const a = jumpTo(makeGame(1), 1), b = jumpTo(makeGame(2), 5);
+  linkRace(a, b);
+  b.beginStarbase();
+  raceDock(b);
+  ok('revisiting the same checkpoint cannot farm sabotage', a.race.queue.length === 1);
+  a.nextSector();
+  ok('docking during a reward waits for another clear', a.phase === PHASE.LEVEL_INTRO);
+  a.race.clears++;
+  a.beginDraft();
+  ok('cannot sabotage before picking', !sabotage(a, 5, 'tax'));
+  a.step(31);
+  ok('reward precedes the crew decision', a.phase === PHASE.SABOTAGE && a.players.get(1).picked);
+  ok('invalid or stale submissions do not consume the prompt',
+    !sabotage(a, 10, 'tax') && !sabotage(a, 5, 'invalid') && a.race.queue.length === 1);
+  b.applyCurse(b.players.get(1), 'tax');
+  ok('a curse picks an eligible rival and consumes the prompt once',
+    sabotage(a, 5, 'tax') && b.players.get(2).upgradeCounts.tax &&
+    !sabotage(a, 5, 'empathy') && !sabotageChoices(a).some(c => c.id === 'tax'));
+  for (const level of [10, 15]) { b.level = level; raceDock(b); }
+  a.race.clears++;
+  a.nextSector();
+  ok('queued decisions are dealt in order, retry penalty only once',
+    sabotage(a, 10, 'retry') && a.phase === PHASE.SABOTAGE && !sabotage(a, 15, 'retry'));
+  a.step(26);
+  ok('a timeout resolves the last decision', a.phase === PHASE.LEVEL_INTRO && !a.race.queue.length);
+  b.recoverRace(5);
+  ok('retry penalty and pilot curses survive a wipe', b.lives === 2 && b.players.get(2).upgradeCounts.tax);
+}
+{
+  const g = jumpTo(makeGame(1), 4, { buff: false }), p = g.players.get(1);
+  const { speed, fireRate, maxHp } = p.stats;
+  ok('all ten curses are red refits outside normal rolls and cannot repeat',
+    CURSES.length === 10 && CURSES.every(c => !getUpgrade(c.id) && g.applyCurse(p, c.id) &&
+      !g.applyCurse(p, c.id) && p.upgradeList.at(-1).rarity === 'curse'));
+  ok('Cheap Fuel, Empathy and Sabotaged Hull affect the victim',
+    p.stats.speed === speed * .8 && p.stats.fireRate === fireRate * .8 &&
+    p.stats.maxHp === maxHp - 1 && p.hp <= p.stats.maxHp);
+  ok('grace penalties clamp at zero', hitFrames(p, 40) === 4 && hitFrames(p, 30) === 0 &&
+    reviveFrames(p, 120) === 60 && reviveFrames(p, 30) === 0);
+  const rng = g.rng;
+  g.rng = () => .49;
+  const reduced = g.draftSlotsFor(p);
+  g.rng = () => .5;
+  ok('Embargo halves the odds of a full draft', reduced === 2 && g.draftSlotsFor(p) === 3);
+  g.rng = rng;
+  const hp = p.hp;
+  g.beginLevel();
+  ok('Stage Fright costs one hull on boss entry', p.hp === hp - 1);
+  const front = g.spawnEnemyBullet(p.x - 100, p.y - 50, 0, 0);
+  const behind = g.spawnEnemyBullet(p.x - 100, p.y + 50, 0, 0);
+  g.stepBullets(DT);
+  ok('Taunting Megaphone attracts shots ahead only', front.x > behind.x && behind.x === p.x - 100);
+  g.beginStarbase();
+  p.cores = 10000;
+  const shop = g.starbaseState(p);
+  const item = shop.stock[0];
+  ok('Sales Tax prices match actual stock and reroll deductions',
+    item.cost === Math.round(p.sbStock[0].cost * 1.1) && g.buy(p.id, 'up:' + item.id) &&
+    g.buy(p.id, 'svc:reroll') && p.cores === 10000 - item.cost - shop.reroll.cost);
+}
+{
+  const g = jumpTo(makeGame(1), 1, { buff: false }), p = g.players.get(1);
+  const fire = () => { g.playerShoot(p, 1); return g.pbullets.pop(); };
+  const before = fire();
+  g.applyCurse(p, 'smallarms');
+  const after = fire();
+  ok('Small Arms cuts damage and bullet radius by 15% without slowing shots',
+    Math.abs(after.dmg / before.dmg - .85) < 1e-9 &&
+    Math.abs(after.r / before.r - .85) < 1e-9 && after.spd === before.spd);
+  g.applyUpgrade(p, getUpgrade('bigshot'));
+  const heavy = fire();
+  ok('Small Arms persists through Heavy Slugs',
+    Math.abs(heavy.dmg / before.dmg - .85 * 1.1) < 1e-9 &&
+    Math.abs(heavy.r / before.r - .85 * 1.5) < 1e-9);
+}
+ok('Downsizing trades Small Arms for 900 cores per pilot',
+  CONTRACTS.some(c => c.name === 'Downsizing' && c.curse === 'smallarms' &&
+    c.reward.kind === 'cores' && c.reward.v === 900));
+for (const c of CONTRACTS.filter(c => c.curse)) {
+  const g = jumpTo(makeGame(2), 5), [a, b] = g.players.values();
+  g.beginStarbase();
+  g.contractOffers = [c];
+  const before = a.cores;
+  ok(c.name + ' pays both pilots immediately and curses only the signer',
+    g.acceptContract(b.id, c.id) && b.upgradeCounts[c.curse] && !a.upgradeCounts[c.curse] &&
+    a.cores === before + c.reward.v && b.cores === a.cores && !g.acceptContract(a.id, c.id));
+}
+{
+  const g = jumpTo(makeGame(1), 4);
+  g.effects = { grunts: 1, sorcerer: 1, praetorian: 1, harder: 1, mines: 1, boss: 1, splitters: 1 };
+  g.beginLevel();
+  const control = jumpTo(makeGame(1), 5);
+  ok('boss armor stacks separately from ordinary enemy strength',
+    Math.abs(g.bossRef.maxHp - control.bossRef.maxHp * 1.1) < 1 && g.enemyStrength() === 1.15);
+  ok('ambushes, patrol and minefield apply even in a boss sector',
+    g.spawnQueue.filter(q => q.kind === ENEMY_KIND.GRUNT).length === 2 &&
+    g.spawnQueue.filter(q => q.kind === ENEMY_KIND.SORCERER).length === 1 &&
+    g.enemies.some(e => e.praetorian && !e.guardOf) && g.ebullets.filter(b => b.k === BULLET_KIND.MINE).length === 3);
+  ok('reinforced Splitters release regular Grunts', g.spawnMinion(g.bossRef, { weak: true }).kind === ENEMY_KIND.GRUNT);
+  const extra = new Set();
+  for (let seed = 1; seed <= 300; seed++) {
+    if (!anomalyFor(seed, 8)) extra.add(anomalyFor(seed, 8, null, { supernovas: 1, blackouts: 1 }));
+  }
+  ok('sabotage can add either hazard to a quiet sector', extra.has(ANOMALY.BLACKOUT) && extra.has(ANOMALY.SUPERNOVA));
+}
+{
+  const g = jumpTo(makeGame(1), 1);
+  let casters = 0, repeaters = 0, invalid = false;
+  for (let n = 1; n <= 26; n++) for (let i = 0; i < 24; i++) {
+    g.level = n - 1;
+    g.beginLevel();
+    const wave = [...g.enemies, ...g.spawnQueue];
+    const count = wave.filter(e => e.kind === ENEMY_KIND.SORCERER).length;
+    const doubles = wave.filter(e => e.kind === ENEMY_KIND.REPEATER).length;
+    if ((n < 20 && count) || count > 2 || (n < 12 && doubles) || g.enemies.length > g.enemyCap) invalid = true;
+    if (count) casters++;
+    if (doubles && n === 12) repeaters++;
+  }
+  ok('rare Sorcerers start at 20, capped at two, and Repeaters start at 12',
+    !invalid && repeaters > 0 && casters > 0 && casters < 84);
+  const rolls = [.6, .6, .01];
+  g.rng = () => rolls.shift();
+  ok('ambush Shooters can first become Repeaters in sector 12',
+    g.gauntletKind(11) === ENEMY_KIND.SHOOTER && g.gauntletKind(12) === ENEMY_KIND.REPEATER);
+}
+for (const kind of [ENEMY_KIND.REPEATER, ENEMY_KIND.SORCERER]) {
+  const magic = kind === ENEMY_KIND.SORCERER;
+  const g = jumpTo(makeGame(1), 1), p = g.players.get(1);
+  g.enemies.length = 0;
+  const e = g.spawnFormationEnemy(kind, 0, 0, 1, 1, 1, 0);
+  Object.assign(e, { state: 'formation', x: e.sx, y: e.sy, fireT: 0 });
+  g.stepEnemies(DT);
+  p.x += 200;
+  for (let i = 0; i < 10; i++) g.stepEnemies(DT);
+  const first = g.ebullets.length;
+  g.stepEnemies(DT);
+  const [a, b] = g.ebullets;
+  ok((magic ? 'Sorcerer' : 'Repeater') + ' follows up on the same vector after 180ms',
+    e.hp === (magic ? 12 : 5) && first === 1 && g.ebullets.length === 2 &&
+    a.vx === b.vx && a.vy === b.vy && a.k === (magic ? BULLET_KIND.MAGIC : BULLET_KIND.NORMAL));
+  const expectedSpeed = (300 + g.level * 6) * (magic ? 1.23 : 1);
+  ok(magic ? 'both magic orbs fly 23% faster than standard shots' : 'Repeater shots retain standard speed',
+    [a, b].every(shot => Math.abs(Math.hypot(shot.vx, shot.vy) - expectedSpeed) < 1e-9));
+  if (magic) {
+    const hp = p.hp;
+    p.invuln = p.ghost = 0;
+    p.shield = 1;
+    a.x = p.x; a.y = p.y;
+    g.collide();
+    ok('magic jams weapons briefly without spending shield or hull',
+      p.fx[STATUS.JAM] === 1.5 && p.hp === hp && p.shield === 1 && !g.ebullets.includes(a));
+  }
+}
+
+{
+  const g = jumpTo(makeGame(2), 1), p = g.players.get(2);
+  g.enemies.length = 0;
+  g.stepBarrier(p, DT);
+  p.arcOn = true;
+  p.invuln = 0;
+  const before = p.arc.map(s => s.hp);
+  const e = g.spawnFormationEnemy(ENEMY_KIND.SORCERER, 0, 0, 1, 1, 1, 0);
+  Object.assign(e, { state: 'runRam', x: p.x, y: p.y - 24 });
+  g.spawnEnemyBullet(e.x, e.y, 0, 0, BULLET_KIND.MAGIC);
+  g.collide();
+  ok('Sorcerers and magic balls never drain Arc Barrier panels', p.arc.every((s, i) => s.hp === before[i]));
 }
 
 const failed = results.filter(r => !r.pass);

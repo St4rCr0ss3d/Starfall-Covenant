@@ -3,7 +3,8 @@
 // ---------------------------------------------------------------------------
 import { Renderer, QUALITY, DEFAULT_QUALITY, WORLD_W, WORLD_H, COLORS, SCENES, hullReach, squadReach, squadDrop, suitStyle, SUIT_STATUS } from './render.js';
 import { AudioDirector } from './audio.js';
-import { PLAYER_BAND_TOP, ENEMY_FLAGS as EF, HUD_MECHANICS, steerVector, dashHeading, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from './protocol.js';
+import { PLAYER_BAND_TOP, ENEMY_FLAGS as EF, HUD_MECHANICS, steerVector, dashHeading, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS,
+  MAX_PLAYERS, RACE_TEAM_SIZE, roomCapacity } from './protocol.js';
 
 // mirrors PLAYER_BAND_TOP in server/constants.js (a test asserts they match)
 const $ = sel => document.querySelector(sel);
@@ -259,6 +260,7 @@ function handle(m) {
       state.difficulty = m.difficulty || 'normal';
       state.difficulties = m.difficulties || state.difficulties;
       state.mode = m.mode || (m.coopetition ? 'coopetition' : 'standard');
+      state.raceReady = m.raceReady;
       state.coopetition = !!m.coopetition;
       $('#roomCode').textContent = m.code;
       renderCrew();
@@ -301,6 +303,13 @@ function handle(m) {
       break;
     }
 
+    case 'raceNotice':
+      toast(m.message);
+      break;
+    case 'sabotage':
+      renderSabotage(m);
+      showScreen('screen-sabotage');
+      break;
     case 'draft':
       $('#draftTitle').textContent = m.label || 'SELECT AN UPGRADE';
       state.offers = m.offers || [];
@@ -391,7 +400,8 @@ function onPhase(ph) {
   if (ph === 'lobby') showScreen('screen-lobby');
   if (ph === 'lobby' || ph === 'gameover' || ph === 'victory') { lastLevel = 0; audio.menu(); }
   // undocking always advances the sector, so onSector puts the music back
-  if (ph === 'starbase') { state.sb = null; audio.starbase(); }
+  if (ph === 'starbase') audio.starbase();
+  else state.sb = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,6 +1030,7 @@ function frame(now) {
   state.frozen = s;
   renderer.draw(s, state.id, still ? 0 : dt);
   updateHud(s);
+  if (state.phase === 'sabotage') setText('#sabotageTimer', Math.ceil(state.latest.pt) + 's');
   if (state.phase === 'draft') $('#draftTimer').textContent = state.draftTimer > 0 ? `${state.draftTimer.toFixed(0)}s` : '';
   if (state.phase === 'starbase') {
     $('#sbTimer').textContent = state.sbCountdown && state.draftTimer > 0
@@ -1221,21 +1232,40 @@ function renderLobbyShips() {
 }
 
 function renderCrew() {
-  $('#crewList').innerHTML = state.roomPlayers.map(p => `
+  const isHost = state.id === state.host;
+  const race = state.mode === 'race';
+  const list = $('#crewList');
+  const pilotRow = p => `
     <div class="crewrow">
       <i class="dot" style="color:${COLORS[p.color]}"></i>
       <span class="nm">${p.name}</span>
       <span class="sh">${shipName(p.ship)}</span>
-      ${state.mode === 'race' ? `<span class="teamtag ${p.team ? 'b' : 'a'}">CREW ${p.team ? 'B' : 'A'}</span>` : ''}
       ${p.id === state.host ? '<span class="host">HOST</span>' : ''}
-    </div>`).join('');
-  const isHost = state.id === state.host;
-  const invalidRace = state.mode === 'race' && ![2, 4].includes(state.roomPlayers.length);
+    </div>`;
+  list.classList.toggle('racecrews', race);
+  list.innerHTML = race ? [0, 1].map(team => {
+    const pilots = state.roomPlayers.filter(p => p.team === team);
+    return `<div class="raceteam">
+      <h3>CREW ${team ? 'B' : 'A'} <span>${pilots.length}/${RACE_TEAM_SIZE}</span></h3>
+      ${pilots.map(pilotRow).join('') || '<span class="hint">Waiting for a pilot</span>'}
+    </div>`;
+  }).join('') : state.roomPlayers.map(pilotRow).join('');
+  $('#crewPreference').hidden = !race;
+  if (race) {
+    const own = state.roomPlayers.find(p => p.id === state.id)?.preference ?? null;
+    $$('#crewPreference [data-team]').forEach(btn => {
+      const team = btn.dataset.team === 'auto' ? null : Number(btn.dataset.team);
+      btn.setAttribute('aria-pressed', String(own === team));
+      btn.onclick = () => send({ t: 'crew', team });
+    });
+  }
+  const invalidRace = race && !state.raceReady;
   $('#btnStart').disabled = !isHost || invalidRace;
-  $('#lobbyHint').textContent = isHost
-    ? (invalidRace ? 'A Throne Race needs exactly two or four pilots.'
-      : `${state.roomPlayers.length}/4 pilots aboard. Launch when ready.`)
-    : 'Waiting for the host to launch…';
+  const count = state.roomPlayers.length;
+  const hint = invalidRace
+    ? (count < 2 ? 'Waiting for a rival pilot.' : 'Keep crews within one pilot of each other. Change crew or select Auto.')
+    : isHost ? 'Launch when ready.' : 'Waiting for the host to launch…';
+  $('#lobbyHint').textContent = `${count}/${roomCapacity(state.mode)} pilots aboard. ${hint}`;
   renderDifficulty();
   renderCoopetition();
 }
@@ -1259,14 +1289,15 @@ function renderCoopetition() {
   const modes = [
     { id: 'standard', name: 'STANDARD', desc: 'One crew. Independent choices.' },
     { id: 'coopetition', name: 'COOPETITION', desc: 'Kill order. Exclusive choices.' },
-    { id: 'race', name: 'THRONE RACE', desc: 'Two crews. First to defeat the Emperor wins.' },
+    { id: 'race', name: 'THRONE RACE', desc: '1v1, 2v1, 2v2, 3v2 or 3v3. Beat the Emperor first.' },
   ];
   $('#coopPick').innerHTML = modes.map(m => `
     <button class="diffbtn ${state.mode === m.id ? 'on' : ''}" data-mode="${m.id}"
-      ${isHost ? '' : 'disabled'}>
+      ${isHost && state.roomPlayers.length <= roomCapacity(m.id) ? '' : 'disabled'}>
       <b>${m.name}</b><small>${m.desc}</small>
     </button>`).join('') +
-    (isHost ? '' : '<p class="hint">Only the host can change this.</p>');
+    (state.roomPlayers.length > MAX_PLAYERS ? '<p class="hint">Standard and Coopetition allow up to four pilots.</p>'
+      : isHost ? '' : '<p class="hint">Only the host can change this.</p>');
 }
 
 // ---------------------------------------------------------------------------
@@ -1286,6 +1317,30 @@ function renderSalvage(cards, only) {
   $$('#salvageCards small').forEach((el, i) => {
     el.textContent = `SALVAGE RIGHTS · ${cards[i].pilot} · ${cards[i].kills} KILLS`;
   });
+}
+
+function renderSabotage({ sector, choices }) {
+  $('#sabotageTitle').textContent = `RIVALS DOCKED · SECTOR ${sector}`;
+  $('#sabotageTimer').textContent = '25s';
+  const crew = $('#attackCrew'), pilot = $('#attackPilot');
+  pilot.disabled = !choices.some(o => o.rarity === 'curse');
+  const switchTab = curses => {
+    crew.classList.toggle('selected', !curses);
+    pilot.classList.toggle('selected', curses);
+    $('#sabotageHint').textContent = curses
+      ? 'Choose a permanent curse. One random eligible rival receives it immediately.'
+      : 'Sector changes start with the next rival sector and last through retries.';
+    const panel = $('#sabotageChoices');
+    panel.innerHTML = choices.filter(o => (o.rarity === 'curse') === curses).map(o =>
+      `<button class="${curses ? 'curse' : ''}" data-attack="${o.id}"><b>${o.name}</b><small>${o.desc}</small></button>`
+    ).join('');
+    panel.querySelectorAll('[data-attack]').forEach(btn => {
+      btn.onclick = () => send({ t: 'sabotage', sector, id: btn.dataset.attack });
+    });
+  };
+  crew.onclick = () => switchTab(false);
+  pilot.onclick = () => switchTab(true);
+  switchTab(false);
 }
 
 function renderDraft() {
@@ -1865,8 +1920,13 @@ function updateHud(s) {
     $('#raceOwnBar').style.width = `${progress(s.rc.own)}%`;
     $('#raceRivalBar').style.width = `${progress(s.rc.rival)}%`;
     const boss = s.rc.rival.boss;
+    setText('#raceEffects', [
+      ...(s.rc.pending ? [`SABOTAGE PENDING ×${s.rc.pending}`] : []),
+      ...(s.rc.effects || []),
+    ].join(' · '));
     setText('#raceDetail', boss
       ? `RIVAL ${boss.n}: ${Math.ceil(boss.p * 100)}%`
+      : s.rc.rival.ph === 'sabotage' ? 'RIVAL CHOOSING SABOTAGE'
       : s.rc.rival.ph === 'starbase' ? 'RIVAL DOCKED AT STARBASE'
         : s.rc.rival.ph === 'draft' ? 'RIVAL SELECTING A REFIT'
           : s.rc.own.lv === s.rc.rival.lv ? 'CREWS RUNNING NECK AND NECK'
@@ -2172,7 +2232,8 @@ function renderRefits() {
   $('#hudRefits').innerHTML = counts.size
     ? [...counts].map(([k, n]) => {
       const [name, rarity] = k.split('|');
-      return `<span class="r-${rarity}">${name}${n > 1 ? ` <b>×${n}</b>` : ''}</span>`;
+      const desc = rarity === 'curse' ? list.find(item => item.name === name)?.desc : '';
+      return `<span class="r-${rarity}"${desc ? ` title="${desc}"` : ''}>${name}${n > 1 ? ` <b>×${n}</b>` : ''}</span>`;
     }).join('')
     : '<span class="none">NOTHING FITTED YET</span>';
 }
@@ -2235,20 +2296,20 @@ function renderStarbase() {
   // contract board — one crew job at a time
   const board = $('#sbContracts');
   if (sb.contract) {
-    $('#sbContractHead').textContent = 'ACTIVE CONTRACT';
-    board.innerHTML = `<div class="ucard contract active ${sb.contract.f ? 'failed' : ''}">
-      <span class="rar">${sb.contract.s === 'sector' ? 'THIS SECTOR' : 'UNTIL THE NEXT BOSS'}</span>
+    $('#sbContractHead').textContent = sb.contract.done ? 'CONTRACT PAID' : 'ACTIVE CONTRACT';
+    board.innerHTML = `<div class="ucard contract active ${sb.contract.done ? 'curse' : ''} ${sb.contract.f ? 'failed' : ''}">
+      <span class="rar">${sb.contract.done ? 'CURSE ACCEPTED' : sb.contract.s === 'sector' ? 'THIS SECTOR' : 'UNTIL THE NEXT BOSS'}</span>
       <b>${sb.contract.n}</b>
       <p class="prog">${sb.contract.p}</p>
-      <p class="note">${sb.contract.n === 'Regicide' ? 'FINAL SECTOR' : 'NEXT 5 SECTORS'}: ${sb.contract.mod}</p>
+      <p class="note">${sb.contract.done ? 'PERMANENT' : sb.contract.n === 'Regicide' ? 'FINAL SECTOR' : 'NEXT 5 SECTORS'} · ${sb.contract.mod}</p>
     </div>`;
   } else if (sb.contractOffers?.length) {
     $('#sbContractHead').textContent = 'CONTRACT BOARD';
     board.innerHTML = sb.contractOffers.map(c => `
-      <div class="ucard contract" data-contract="${c.id}">
-        <span class="rar">${c.scope === 'sector' ? 'THIS SECTOR' : 'UNTIL THE NEXT BOSS'}</span>
+      <div class="ucard contract ${c.curse ? 'curse' : ''} ${c.disabled ? 'chosen' : ''}" data-contract="${c.id}">
+        <span class="rar">${c.curse ? 'CURSE · PAID NOW' : c.scope === 'sector' ? 'THIS SECTOR' : 'UNTIL THE NEXT BOSS'}</span>
         <b>${c.name}</b><p>${c.desc}</p>
-        <p class="note">${c.id === 'regicide' ? 'FINAL SECTOR' : 'NEXT 5 SECTORS'}: ${c.modifier}</p>
+        <p class="note">${c.curse ? 'PERMANENT' : c.id === 'regicide' ? 'FINAL SECTOR' : 'NEXT 5 SECTORS'} · ${c.modifier}</p>
         <span class="price gold">${c.reward}</span>
       </div>`).join('');
   } else {
@@ -2259,7 +2320,7 @@ function renderStarbase() {
   $$('#sbStock [data-buy], #sbServices [data-buy], #btnReroll').forEach(el =>
     el.onclick = () => { if (!locked) buy(el.dataset.buy); });
   $$('#sbContracts [data-contract]').forEach(el =>
-    el.onclick = () => { if (!locked) acceptContract(el.dataset.contract); });
+    el.onclick = () => { if (!locked && !el.classList.contains('chosen')) acceptContract(el.dataset.contract); });
 
   const me = (state.latest?.ps || []).find(p => p.i === state.id);
   $('#sbHint').textContent = sb.bought.length

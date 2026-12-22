@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Network integration test: boots the real server, serves the client over
-// HTTP, connects 3 bot pilots over WebSocket and plays live sectors.
+// HTTP, connects bot pilots over WebSocket and plays live sectors.
 // (The deep game-rules coverage lives in test/gametest.js.)
 //   node test/simtest.js
 // ---------------------------------------------------------------------------
@@ -170,11 +170,12 @@ class Bot {
         this._ready();
         break;
       case 'profile': this.profile = m.profile; break;
+      case 'secret': (this.secrets ||= []).push(m.ship); break;
       case 'achieved': (this.awards ||= []).push(m.id); break;
       case 'joined': this.code = m.code; break;
       case 'room': this.host = m.host; this.roomPlayers = m.players;
         this.difficulty = m.difficulty; this.difficulties = m.difficulties;
-        this.coopetition = m.coopetition; this.mode = m.mode; break;
+        this.coopetition = m.coopetition; this.mode = m.mode; this.roomPhase = m.phase; break;
       case 's':
         if (this.snapTimes) this.snapTimes.push(Date.now());
         if (this.snapTicks) this.snapTicks.push([Date.now(), m.s.k]);
@@ -190,6 +191,7 @@ class Bot {
         break;
       case 'end': this.end = m.stats; break;
       case 'racewipe': this.raceWipe = m; break;
+      case 'sabotage': this.sabotage = m; break;
       case 'err': this.errors.push(m.m); break;
     }
   }
@@ -715,6 +717,48 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
 // --- the Bulwark's barrier, over a real socket ------------------------------
 // This is the layer that let the bug through: the in-process tests drove
 // `setInput` directly, so nobody noticed the server was whitelisting input
+// Secret hulls use the current run, not the union of lifetime boss awards.
+{
+  const pilot = new Bot('Archive');
+  await pilot.ready;
+  const until = async ready => {
+    for (let i = 0; i < 80 && !ready(); i++) await sleep(40);
+  };
+  pilot.send({ t: 'create' });
+  await until(() => pilot.code);
+  const run = async (kills, loss = null) => {
+    pilot.end = null;
+    const runs = pilot.profile.runs;
+    pilot.send({ t: 'start' });
+    for (const n of kills) {
+      pilot.send({ t: 'debug', op: 'sector', n });
+      pilot.send({ t: 'debug', op: 'clear' });
+    }
+    if (loss) pilot.send({ t: 'debug', op: 'sector', n: loss });
+    pilot.send({ t: 'debug', op: loss ? 'wipe' : 'win' });
+    await until(() => pilot.end && pilot.profile.runs > runs);
+  };
+  await run([5, 15, 25], 26);
+  ok('an Emperor defeat and an incomplete archive grant neither secret hull',
+    pilot.end?.level === 26 && !pilot.profile.ships.includes('reliquary') && !pilot.profile.ships.includes('lastlight'));
+  await run([26]);
+  ok('boss awards from a previous run cannot fill this run’s archive',
+    pilot.end?.won && ['warden', 'preator', 'vizier', 'emperor'].every(id => pilot.profile.achievements.includes(id)) &&
+    !pilot.profile.ships.includes('lastlight'));
+  await run([], 15);
+  ok('losing to the sector 15 Praetor grants Reliquary and Memento Mori',
+    pilot.profile.ships.includes('reliquary') && pilot.profile.achievements.includes('reliquary_unlocked') &&
+    pilot.secrets?.includes('reliquary'));
+  await run([5, 15, 25, 26]);
+  ok('a complete boss archive grants Last Light with crew lives remaining',
+    pilot.end?.won && pilot.profile.ships.includes('lastlight') && pilot.profile.achievements.includes('lastlight_unlocked') &&
+    pilot.secrets?.includes('lastlight') && pilot.profile.ships.includes('reliquary'));
+  await run([], 20);
+  ok('repeat unlocks leave existing hulls intact without extra announcements',
+    pilot.secrets?.length === 2 && pilot.profile.ships.includes('lastlight') && pilot.profile.ships.includes('reliquary'));
+  pilot.ws.close();
+}
+
 // --- Throne Race ----------------------------------------------------------
 {
   const racers = ['Aurora', 'Borealis', 'Comet', 'Dusk'].map(n => new Bot(`Race-${n}`));
@@ -754,8 +798,17 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
     racers[0].raceWipe?.sector === 6 && racers[2].raceWipe?.sector === 6 &&
     !racers[1].raceWipe && !racers[3].raceWipe && racers[0].snap?.lv === 6);
 
+  racers[0].send({ t: 'debug', op: 'sector', n: 20 });
+  racers[0].send({ t: 'debug', op: 'wipe' });
+  await sleep(350);
+  ok('a sector 20 Praetor wipe unlocks Reliquary for the wiped race crew before retry',
+    [racers[0], racers[2]].every(b => b.profile.ships.includes('reliquary') && b.raceWipe?.sector === 16));
+  racers[1].send({ t: 'debug', op: 'sector', n: 15 });
+  await sleep(150);
   racers[0].send({ t: 'debug', op: 'win' });
   await sleep(350);
+  ok('losing a race while fighting the Praetor does not count as a wipe',
+    [racers[1], racers[3]].every(b => b.end?.level === 15 && !b.profile.ships.includes('reliquary')));
   ok('the first Emperor victory ends both sides of the race', racers.every(b => b.end?.race));
   ok('the winning and losing crews receive opposite results',
     racers[0].end?.race?.won && racers[2].end?.race?.won &&
@@ -768,6 +821,144 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
     [racers[1], racers[3]].every(b => !b.profile?.achievements?.includes('rude')));
   racers.forEach(b => { try { b.ws.close(); } catch {} });
   await sleep(200);
+}
+
+// Only Throne Race opens the fifth and sixth seats. Reuse one room across
+// both sizes, a reconnect, rematch and a return to the four-player modes.
+{
+  const pilots = Array.from({ length: 7 }, (_, i) => new Bot('Squad' + i));
+  const [host, , , , fifth, sixth, extra] = pilots;
+  const until = async test => {
+    for (let i = 0; i < 100 && !test(); i++) await sleep(40);
+  };
+  await Promise.all(pilots.map(b => b.ready));
+  host.send({ t: 'create' });
+  await until(() => host.code);
+  const join = b => b.send({ t: 'join', code: host.code });
+  for (const b of pilots.slice(1, 4)) join(b);
+  await until(() => host.roomPlayers?.length === 4);
+  for (const mode of ['standard', 'coopetition']) {
+    host.send({ t: 'mode', v: mode });
+    await until(() => host.mode === mode);
+    const before = fifth.errors.length;
+    join(fifth);
+    await until(() => fifth.errors.length > before);
+    ok(mode + ' refuses a fifth connection', /4 max/.test(fifth.errors.at(-1)) &&
+      host.roomPlayers.length === 4 && !fifth.code);
+  }
+  host.send({ t: 'mode', v: 'race' });
+  await until(() => host.mode === 'race');
+  join(fifth);
+  await until(() => host.roomPlayers.length === 5);
+  for (const msg of [{ t: 'mode', v: 'standard' }, { t: 'mode', v: 'coopetition' }, { t: 'coopetition', v: true }]) {
+    const before = host.errors.length;
+    host.send(msg);
+    await until(() => host.errors.length > before);
+    ok('five pilots block a switch via ' + msg.t + ' ' + msg.v,
+      host.errors.length > before && host.mode === 'race' && host.roomPlayers.length === 5);
+  }
+  host.send({ t: 'start' });
+  await until(() => pilots.slice(0, 5).every(b => b.snap?.rc));
+  ok('a five-pilot launch splits into independent crews of three and two',
+    pilots.slice(0, 5).every(b => b.snap?.ps.length === (b.snap?.rc?.team === 0 ? 3 : 2)));
+  const lobby = async () => {
+    host.send({ t: 'toLobby' });
+    await until(() => host.roomPhase === 'lobby');
+  };
+  await lobby();
+  join(sixth);
+  await until(() => host.roomPlayers.length === 6);
+  join(extra);
+  await until(() => extra.errors.length);
+  ok('six distinct colours and no seventh seat', /6 max/.test(extra.errors.at(-1)) &&
+    new Set(host.roomPlayers.map(p => p.color)).size === 6);
+  sixth.send({ t: 'crew', team: 0 });
+  await until(() => host.roomPlayers.some(p => p.id === sixth.id && p.preference === 0));
+  host.send({ t: 'start' });
+  await until(() => pilots.slice(0, 6).every(b => b.snap?.ps.length === 3 && b.roomPhase !== 'lobby'));
+  ok('3v3 pilots see only their assigned crew and start centred on their field',
+    sixth.snap?.rc?.team === 0 && pilots.slice(0, 6).every(b =>
+      b.snap?.ps.length === 3 && b.snap.ps.every(p => host.roomPlayers.find(q => q.id === p.i)?.team === b.snap.rc.team) &&
+      b.snap.ps.map(p => p.x).sort((a, b) => a - b).join() === '550,640,730'));
+  const colour = host.roomPlayers.find(p => p.id === sixth.id)?.color;
+  sixth.ws.close();
+  await until(() => host.roomPlayers.length === 5);
+  const back = new Bot(sixth.name, sixth.cookie);
+  await back.ready;
+  join(back);
+  await until(() => back.snap?.rc);
+  ok('the sixth pilot reconnects to the same crew with the same colour',
+    back.snap?.rc?.team === 0 && back.snap.ps.length === 3 &&
+    back.snap.ps.find(p => p.i === back.id)?.c === colour);
+  const active = [...pilots.slice(0, 5), back];
+  const winner = host.snap.rc.team;
+  const rival = active.find(b => b.snap.rc.team !== winner);
+  for (const n of [5, 15, 25, 26]) {
+    rival.send({ t: 'debug', op: 'sector', n });
+    rival.send({ t: 'debug', op: 'clear' });
+  }
+  await until(() => rival.snap?.lv === 26 && rival.snap.es.length === 0);
+  host.send({ t: 'debug', op: 'win' });
+  await until(() => active.every(b => b.end?.race));
+  ok('the winning three receive victory and the opposing three lose',
+    active.filter(b => b.end?.race?.won).length === 3 &&
+    active.every(b => b.end?.race?.won === (b.snap?.rc?.team === winner)));
+  ok('the boss archive belongs to the crew that completed it even if the rival finishes first',
+    active.every(b => b.profile.ships.includes('lastlight') === (b.snap.rc.team !== winner)));
+  host.send({ t: 'start' });
+  await until(() => back.snap?.lv === 1 && back.snap?.rc?.winner == null && host.roomPhase === 'intro');
+  ok('3v3 rematch preserves the sixth pilot preference', back.snap?.rc?.team === 0 &&
+    back.snap.ps.length === 3 && host.roomPlayers.length === 6 && host.roomPhase === 'intro');
+  await lobby();
+  for (const b of pilots.slice(1, 3)) b.send({ t: 'leave' });
+  await until(() => host.roomPlayers.length === 4);
+  host.send({ t: 'mode', v: 'coopetition' });
+  await until(() => host.mode === 'coopetition');
+  ok('after two leave, the remaining pilots can return to four unique Coopetition seats',
+    host.mode === 'coopetition' && host.roomPlayers.map(p => p.color).sort().join() === '0,1,2,3');
+  [...pilots, back].forEach(b => b.ws.close());
+}
+
+// A solo racer docks first. Both pilots on the other crew get the same
+// decision after their own reward, but only one response can land.
+{
+  const [one, two, solo] = ['Copper', 'Tin', 'Gold'].map(n => new Bot('Crew-' + n));
+  const group = [one, two, solo];
+  const until = async test => {
+    for (let i = 0; i < 100 && !test(); i++) await sleep(100);
+  };
+  await Promise.all(group.map(b => b.ready));
+  one.send({ t: 'create' });
+  await until(() => one.code);
+  for (const b of [two, solo]) b.send({ t: 'join', code: one.code });
+  await until(() => one.roomPlayers?.length === 3);
+  one.send({ t: 'mode', v: 'race' });
+  await until(() => group.every(b => b.mode === 'race'));
+  two.send({ t: 'crew', team: 0 });
+  solo.send({ t: 'crew', team: 1 });
+  await until(() => one.roomPlayers.filter(p => p.preference != null).length === 2);
+  one.send({ t: 'start' });
+  await until(() => group.every(b => b.snap?.rc));
+  ok('non-host preferences launch a real 2v1 race', one.snap?.ps.length === 2 &&
+    two.snap?.rc?.team === 0 && solo.snap?.rc?.team === 1 && solo.snap?.ps.length === 1);
+  solo.send({ t: 'debug', op: 'sector', n: 5 });
+  solo.send({ t: 'debug', op: 'clear' });
+  await until(() => one.snap?.rc?.pending === 1);
+  ok('docking queues a rival decision without interrupting combat',
+    !!solo.sb && !one.sabotage && !two.sabotage && one.snap?.rc?.pending === 1);
+  one.send({ t: 'debug', op: 'clear' });
+  await until(() => one.sabotage && two.sabotage);
+  // Each teammate's pick refreshes the draft for both clients.
+  ok('both rivals see the decision after their reward', one.drafts >= 1 && two.drafts >= 1 &&
+    one.refits?.length === 1 && two.refits?.length === 1 &&
+    one.sabotage?.sector === 5 && two.sabotage?.choices.some(c => c.id === 'megaphone') && !solo.sabotage);
+  two.send({ t: 'sabotage', sector: 5, id: 'tax' });
+  two.send({ t: 'sabotage', sector: 5, id: 'empathy' });
+  await until(() => solo.refits?.some(r => r.id === 'tax') && one.snap?.lv === 2);
+  ok('a shared selection applies just one rival curse and resumes play',
+    solo.refits?.filter(r => r.rarity === 'curse').length === 1 && solo.refits.some(r => r.id === 'tax') &&
+    !two.refits?.some(r => r.rarity === 'curse') && one.snap?.lv === 2);
+  group.forEach(b => b.ws.close());
 }
 
 // fields and dropping the held-ability key on the floor. Anything a key can do

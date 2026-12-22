@@ -62,6 +62,7 @@ function makeEl(id = '') {
   return {
     id, tagName: 'DIV', value: '', textContent: '', innerHTML: '',
     dataset: {}, disabled: false, width: 0, height: 0,
+    setAttribute(k, v) { this[k] = v; },
     style: { props: {}, setProperty(k, v) { this.props[k] = v; }, removeProperty(k) { delete this.props[k]; } },
     classList: {
       _s: new Set(),
@@ -102,9 +103,12 @@ globalThis.document = {
       return [...el('#salvageCards').innerHTML.matchAll(/<small>/g)].map((_, i) => el('#salvageSource' + i));
     }
     if (sel === '.screen') {
-      return ['screen-title', 'screen-lobby', 'screen-draft', 'screen-starbase', 'screen-end']
+      return ['screen-title', 'screen-lobby', 'screen-draft', 'screen-starbase', 'screen-sabotage', 'screen-end']
         .map(id => el(`#${id}`));
     }
+    if (sel === '#crewPreference [data-team]') return ['auto', '0', '1'].map(team => {
+      const btn = el('#team' + team); btn.dataset.team = team; return btn;
+    });
     if (sel === 'input[data-opt]') return ['bar', 'fps', 'mouse', 'calm'].map(k => {
       const e = el('#opt' + k[0].toUpperCase() + k.slice(1)); e.dataset.opt = k; return e;
     });
@@ -338,12 +342,37 @@ ok('a full loadout says so', String(el('#loadoutCount').textContent) === '2/2' &
 
 // --- lobby -----------------------------------------------------------------
 recv({ t: 'joined', code: 'AB3D', id: 7 });
-recv({ t: 'room', code: 'AB3D', host: 7, phase: 'lobby', difficulty: 'easy',
+const lobby = { t: 'room', code: 'AB3D', host: 7, phase: 'lobby', difficulty: 'easy',
   difficulties: ['easy', 'normal', 'hard'].map(id => ({ id, name: id.toUpperCase(), desc: id })),
   players: [
   { id: 7, name: 'Colin', ship: 'scout', color: 0, ready: false, medals: 7, owned: ['scout'], meta: {} },
   { id: 8, name: 'Bravo', ship: 'bulwark', color: 1, ready: false, medals: 0, owned: ['scout'], meta: {} },
-] });
+] };
+recv({ ...lobby, mode: 'race', raceReady: false });
+ok('Throne Race exposes crew preferences and blocks invalid lineups',
+  !el('#crewPreference').hidden && el('#teamauto')['aria-pressed'] === 'true' && el('#btnStart').disabled);
+el('#team1').onclick();
+ok('crew selection sends the desired team', sent.some(m => m.t === 'crew' && m.team === 1));
+recv({ ...lobby, mode: 'race', raceReady: true });
+ok('valid race lineups can launch', !el('#btnStart').disabled);
+for (const count of [5, 6]) {
+  const players = Array.from({ length: count }, (_, i) => ({
+    ...lobby.players[i % 2], id: i + 7, color: i, team: i % 2, name: 'Pilot' + i,
+  }));
+  recv({ ...lobby, players, mode: 'race', raceReady: true });
+  const rows = el('#crewList').innerHTML, modes = el('#coopPick').innerHTML;
+  ok(count + ' race pilots appear in two crews with valid colours',
+    players.every(p => rows.includes(p.name)) && !rows.includes('color:undefined') &&
+    rows.includes('CREW A <span>3/3') && rows.includes('CREW B <span>' + (count - 3) + '/3') &&
+    el('#lobbyHint').textContent.includes(count + '/6') && !el('#btnStart').disabled);
+  ok('both four-pilot modes are disabled with ' + count + ' racers',
+    /data-mode="standard"\s+disabled/.test(modes) && /data-mode="coopetition"\s+disabled/.test(modes) &&
+    !/data-mode="race"\s+disabled/.test(modes));
+}
+recv(lobby);
+ok('four-pilot modes re-enable when space permits',
+  !el('#crewList').classList.contains('racecrews') && el('#lobbyHint').textContent.includes('2/4') &&
+  !/data-mode="coopetition"\s+disabled/.test(el('#coopPick').innerHTML));
 await new Promise(r => setTimeout(r, 20));
 ok('room code is displayed', el('#roomCode').textContent === 'AB3D');
 ok('crew roster renders both pilots and the host tag',
@@ -401,6 +430,23 @@ for (const [id, w, h] of [['#mapCanvas', 190, 340], ['#radarCanvas', 190, 160],
   el(id).width = w; el(id).height = h;
 }
 
+{
+  const button = makeEl();
+  button.dataset.attack = 'tax';
+  const options = el('#sabotageChoices');
+  options.querySelectorAll = () => [button];
+  recv({ t: 'sabotage', sector: 5, choices: [
+    { id: 'mines', name: 'Minefield', desc: 'Three mines' },
+    { id: 'tax', name: 'Sales Tax', desc: 'Pay 10% more', rarity: 'curse' },
+  ] });
+  ok('sabotage opens on crew-wide effects', el('#screen-sabotage').classList.contains('active') &&
+    options.innerHTML.includes('Minefield') && !options.innerHTML.includes('Sales Tax'));
+  el('#attackPilot').onclick();
+  button.onclick();
+  ok('curse tab submits a curse without specifying the victim',
+    options.innerHTML.includes('Sales Tax') && options.innerHTML.includes('class="curse"') &&
+    sent.some(m => m.t === 'sabotage' && m.sector === 5 && m.id === 'tax' && !m.target));
+}
 recv({ t: 'runstart', level: 1 });
 recv(snap());
 await new Promise(r => setTimeout(r, 40));

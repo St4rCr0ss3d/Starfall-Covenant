@@ -628,9 +628,34 @@ input:focus{border-color:var(--cy);box-shadow:0 0 18px rgba(61,245,255,.25)}
 .crewrow .nm{font-family:'Orbitron';font-size:14px;flex:1}
 .crewrow .sh{font-size:11px;color:var(--dim);letter-spacing:.14em}
 .crewrow .host{font-size:9px;color:var(--am);border:1px solid rgba(255,176,32,.4);padding:2px 6px;border-radius:4px;letter-spacing:.14em}
-.crewrow .teamtag{font:600 8px 'Orbitron';letter-spacing:.12em;padding:2px 6px;border-radius:4px}
-.crewrow .teamtag.a{color:var(--cy);border:1px solid rgba(61,245,255,.4)}
-.crewrow .teamtag.b{color:var(--mg);border:1px solid rgba(255,77,216,.4)}
+#screen-lobby{align-items:safe center}
+.crew.racecrews{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.raceteam{display:grid;align-content:start;gap:6px}
+.raceteam h3{display:flex;justify-content:space-between;color:var(--cy);margin:0 0 3px}
+.raceteam:nth-child(2) h3{color:var(--mg)}
+.raceteam .crewrow{gap:8px;padding:8px 10px;min-width:0}
+.raceteam .nm{font-size:12px;overflow-wrap:anywhere}
+.raceteam .sh{letter-spacing:.06em}
+@media(max-width:650px){.crew.racecrews{grid-template-columns:1fr}}
+#crewPreference:not([hidden]),.attacktabs{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:12px 0}
+#crewPreference b{font:600 10px Orbitron,sans-serif;color:var(--dim);letter-spacing:.12em;margin-right:6px}
+#crewPreference button,.sabotage button{
+  font:600 13px 'Chakra Petch',sans-serif;border:1px solid var(--line);border-radius:7px;
+  background:#0b1729;color:var(--ink);padding:7px 14px;cursor:pointer}
+#crewPreference button[aria-pressed=true],#crewPreference button:hover,
+.sabotage button:is(.selected,:hover,:focus-visible){color:var(--cy);border-color:var(--cy);background:#102b3d}
+#raceEffects,.refitlist span.r-curse,.ucard.contract.curse :is(.rar,.note),.sabotage .curse b{color:#ff796e}
+.refitlist span.r-curse,.ucard.contract.curse{border-color:#ee514e88;background:#34121c}
+#raceEffects:empty{display:none}
+#screen-sabotage{align-items:safe center}
+.sabotage h2 small{float:right;color:var(--ink);font-size:17px}
+.sabotage h3{color:#ffd23d;margin:0 0 8px}
+.sabotage p{font-size:14px;line-height:1.4}
+.sabotage button:disabled{opacity:.48;cursor:default}
+#attackPilot.selected,.sabotage button.curse:hover{border-color:#ff676c;color:#ff837e;background:#34121c}
+#sabotageChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:8px;margin-top:12px}
+#sabotageChoices button{text-align:left;padding:10px 14px}
+#sabotageChoices small{display:block;font-size:12px;font-weight:400;line-height:1.35;color:#bbcede;margin-top:3px}
 .modepick{flex-wrap:wrap!important}.modepick .diffbtn{flex-basis:30%}
 
 /* ---------- draft ---------- */

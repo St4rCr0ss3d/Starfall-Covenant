@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { WORLD_W, WORLD_H, PLAYER_BAND_TOP } from '../server/constants.js';
 import { EF as SERVER_EF } from '../server/game.js';
 import { SQUAD, RAIL, ARC, CHOIR, SNARE, SHRINE } from '../server/ships.js';
-import { ENEMY_FLAGS, HUD_MECHANICS } from '../public/protocol.js';
+import { ENEMY_FLAGS, HUD_MECHANICS, PLAYER_COLORS, roomCapacity } from '../public/protocol.js';
 
 const run = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -146,8 +146,9 @@ ok('there is a readout to tell network trouble from frame-rate trouble',
   html.includes('id="netstat"') && /KeyF/.test(client) && css.includes('#netstat.on'));
 ok('interpolation preserves bullet kind and artillery marks',
   /s\.eb = [^\n]*\.\.\.rest/.test(client));
-ok('all four crew colours are defined in css and js',
-  (render.match(/COLORS = \[[^\]]+\]/) || [''])[0].split(',').length === 4 &&
+ok('the renderer has a unique colour for every race seat',
+  (await import('../public/render.js')).COLORS === PLAYER_COLORS &&
+  new Set(PLAYER_COLORS).size === roomCapacity('race') &&
   ['--cy', '--mg', '--li', '--am'].every(v => css.includes(v)));
 
 // --- 6. audio --------------------------------------------------------------
@@ -632,13 +633,13 @@ ok('all four crew colours are defined in css and js',
     client.includes('prof.ships.includes(secretForCover(s.id)?.id)'));
   ok('the flipped card is purple', /\.card\.ship\.secret\{/.test(css));
   ok('the Last Light card is neon yellow', /\.card\.ship\.secret-lastlight\{[\s\S]{0,80}#efff32/.test(css));
-  ok('it is only ever handed out for losing at the Throne',
-    /g\.phase === PHASE\.GAME_OVER && g\.level >= FINAL_SECTOR/.test(index) &&
+  ok('Reliquary requires a wipe with a live Praetor',
+    /lostToPraetor = g\.phase === PHASE\.GAME_OVER[\s\S]{0,90}e\.bt === BOSS\.PREATOR && e\.hp > 0/.test(index) &&
     /prof\.ships\.push\('reliquary'\)/.test(index));
   ok('and the pilot is told, or they would never look',
     /t: 'secret', ship: 'reliquary'/.test(index) && /case 'secret':/.test(client));
-  ok('The Last Light unlocks for an Emperor victory with exactly zero crew lives',
-    /g\.phase === PHASE\.VICTORY[\s\S]{0,80}g\.lives === 0/.test(index) &&
+  ok('The Last Light requires a complete boss archive from this run',
+    /BOSS\.WARDEN, BOSS\.PREATOR, BOSS\.VIZIER, BOSS\.EMPEROR\]\s*\.every\(id => g\.awards\.has\(id\)\)/.test(index) &&
     /prof\.ships\.push\('lastlight'\)/.test(index));
   ok('client.js mirrors the Choir costs from ships.js',
     CHOIR.golem === HUD_MECHANICS.choirGolem && CHOIR.golems === HUD_MECHANICS.choirGolems &&

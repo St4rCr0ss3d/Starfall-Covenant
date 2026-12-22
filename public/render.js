@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------------------
 // Neon-vector renderer. Everything is drawn in code — no image assets.
 // ---------------------------------------------------------------------------
-import { WORLD_W, WORLD_H, HUD_MECHANICS, LAST_LIGHT_PARTS } from './protocol.js';
+import { WORLD_W, WORLD_H, HUD_MECHANICS, LAST_LIGHT_PARTS, PLAYER_COLORS } from './protocol.js';
 export { WORLD_W, WORLD_H } from './protocol.js';
 const TAU = Math.PI * 2;
 
-export const COLORS = ['#3df5ff', '#ff4dd8', '#8cff4d', '#ffb020'];
+export const COLORS = PLAYER_COLORS;
 
 // The hangar shows the starting armor. In flight, the model travels with
 // each suit, including when a wingman takes over for a downed pilot.
@@ -35,7 +35,8 @@ export const SUIT_STATUS = {
 //                     grunt      weaver     tank       shooter    elite      boss       minion
 const ENEMY_COLOR = ['#ff5a5a', '#ff9f43', '#c86bff', '#ffe14d', '#ff2fa0', '#ff3860', '#ff8b5a',
   //                 warder     cantor     bastion    praetorian splitter mine layer mauler
-  '#4dffd0', '#b4ff4d', '#ff7043', '#ffd166', '#7d8cff', '#ffb347', '#ff6041'];
+  '#4dffd0', '#b4ff4d', '#ff7043', '#ffd166', '#7d8cff', '#ffb347', '#ff6041',
+  '#ffaf32', '#d077ff'];  // Repeater, Sorcerer
 
 const BOSS_COLOR = {
   warden: '#ff2fa0', preator: '#ff8a3d', vizier: '#a86bff', emperor: '#ffd23d',
@@ -428,7 +429,7 @@ export class Renderer {
 
   handleEvents(evs) {
     for (const e of evs) {
-      const c = e.c != null && e.c < 4 ? COLORS[e.c] : '#ff9f43';
+      const c = COLORS[e.c] || '#ff9f43';
       switch (e.t) {
         case 'hit':
           this.burst(e.x, e.y, c, 4, 150, 0.25, 2);
@@ -1627,6 +1628,12 @@ export class Renderer {
         }
         ctx.fillStyle = `rgba(255,80,40,${pulse})`;
         ctx.beginPath(); ctx.arc(x, y, r * 0.42, 0, TAU); ctx.fill();
+      } else if (k === 4) {     // Sorcerer orb
+        ctx.shadowBlur = 10; ctx.shadowColor = '#c15aff';
+        ctx.strokeStyle = '#e3a2ff'; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+        ctx.fillStyle = '#fff1ff';
+        ctx.beginPath(); ctx.arc(x, y, r * (.4 + .09 * Math.sin(this.t * 12)), 0, TAU); ctx.fill();
       } else if (k === 3) {     // sabotage bolt
         ctx.shadowBlur = 16; ctx.shadowColor = '#a86bff';
         ctx.strokeStyle = '#a86bff'; ctx.lineWidth = 2.4;
@@ -1752,6 +1759,19 @@ export class Renderer {
             ctx.closePath();
             ctx.moveTo(0, -r * .8);
           }
+          break;
+        case 14: // Repeater — paired barrels and swept fins
+          ctx.moveTo(0, -r);
+          for (const side of [1, -1]) {
+            ctx.lineTo(side * r, r * .42); ctx.lineTo(side * r * .5, r * .3);
+            ctx.lineTo(side * r * .45, r); ctx.lineTo(side * r * .14, r);
+            ctx.lineTo(0, r * .16); ctx.closePath(); ctx.moveTo(0, -r);
+          }
+          break;
+        case 15: // Sorcerer — hollow crescent around a casting orb
+          ctx.arc(0, 0, r, -.15 * Math.PI, 1.15 * Math.PI);
+          ctx.arc(0, -r * .45, r * .62, Math.PI, 0, true); ctx.closePath();
+          ctx.moveTo(r * .28, -r * .44); ctx.arc(0, -r * .44, r * .28, 0, TAU);
           break;
         default: // minion
           ctx.moveTo(0, r); ctx.lineTo(r * .8, -r * .7); ctx.lineTo(-r * .8, -r * .7); ctx.closePath();

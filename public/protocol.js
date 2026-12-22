@@ -5,6 +5,14 @@ export const WORLD_W = 1280;
 export const WORLD_H = 800;
 export const PLAYER_BAND_TOP = 34;
 
+// A race room hosts two independent crews. Other modes share one battlefield.
+export const MAX_PLAYERS = 4;
+export const RACE_TEAM_SIZE = 3;
+export const roomCapacity = mode => mode === 'race' ? 2 * RACE_TEAM_SIZE : MAX_PLAYERS;
+export const PLAYER_COLORS = Object.freeze([
+  '#3df5ff', '#ff4dd8', '#8cff4d', '#ffb020', '#b093ff', '#ff7669',
+]);
+
 // The Last Light's composite sockets cross the simulation/render boundary:
 // these are collision circles on the server and visible modules in Canvas.
 export const LAST_LIGHT_CORE_R = 30;

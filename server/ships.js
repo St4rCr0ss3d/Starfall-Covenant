@@ -69,7 +69,7 @@ export const SHOT = {
 // Base round sizes before upgrades and suit modifiers.
 const SHOT_BIG = 1.5;     // Lancer, Bulwark — reaches the far end of the field
 const SHOT_MED = 1.0;     // Scout, Weaver — most of it
-const SHOT_MECHA = 0.95;
+const SHOT_MECHA = 0.9;
 const SHOT_SMALL = 0.72;  // The Lads, Vanguard — hulls that have to be close
 
 /** How far a round of this size travels before it stops existing. */
@@ -175,9 +175,9 @@ export const SHIPS = [
   {
     id: 'mecha', name: 'MECHA-MAN', unlockCost: 0, ability: 'salvo',
     secret: true, secretCover: 'gaggle', secretColor: 'blood-orange',
-    blurb: 'Four suits share your upgrades. Each keeps its own kit and fires at 41% of its own rate when deployed. Suits can recover your wreck.',
+    blurb: 'Three suits share your upgrades. Each keeps its own kit and fires at 41% of its own rate when deployed. Suits can recover your wreck.',
     base: {
-      maxHp: 4, speed: 340, fireRate: 5, damage: 1.1, bulletSpeed: 900, shots: 1,
+      maxHp: 3, speed: 340, fireRate: 5, damage: 1.1, bulletSpeed: 900, shots: 1,
       dashCd: 2.5, bulletSize: SHOT_MECHA, hitR: 9,
     },
   },
@@ -598,7 +598,7 @@ export function abilityFor(shipId) {
 export const LOADOUT_SLOTS = 2;
 
 export const META_UPGRADES = [
-  { id: 'm_bonus', name: 'Signing Bonus', desc: 'Each pilot who equips this gives everyone +300 starting cores.', cost: 1 },
+  { id: 'm_bonus', name: 'Signing Bonus', desc: 'Each pilot who equips this gives everyone +500 starting cores.', cost: 1 },
   { id: 'm_life', name: 'Reserve Bay', desc: '+1 starting crew life', cost: 2 },
   { id: 'm_dmg', name: 'Munitions Contract', desc: '+25% damage and +15% bullet size for the whole run', cost: 3 },
   { id: 'm_hp', name: 'Reinforced Frames', desc: '+2 starting hull', cost: 3 },
@@ -657,7 +657,6 @@ export function baseStats(shipId, meta = {}) {
     chain: 0,
     frenzy: 0,
     hymn: false,
-    megaphone: false,
     chainJumps: 1,
     phantom: 0,
     crit: 0,

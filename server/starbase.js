@@ -8,6 +8,7 @@ import { publicView, getContract } from './contracts.js';
 import { abilityFor, MAX_CHARGES } from './ships.js';
 import { FINAL_SECTOR } from './constants.js';
 import { hiredCount, hullCount } from './mecha.js';
+import { priceFor, canCurse } from './curses.js';
 
 // Shelf prices climb hard with depth. Cores earned per sector grow the same
 // way, so a late-run shelf should cost a late-run wallet — early sectors used
@@ -122,7 +123,7 @@ export function chargeBlocked(player) {
 
 export function stockFor(game, player) {
   const wings = hiredCount(player);
-  return {
+  const state = {
     cores: player.cores,
     level: game.level,
     medals: game.medals,
@@ -198,8 +199,14 @@ export function stockFor(game, player) {
     },
     payout: player.sbPayout || null,
     contract: game.contractState(),
-    contractOffers: game.contractOffers || [],
+    contractOffers: (game.contractOffers || []).map(c => c.curse
+      ? { ...c, disabled: !canCurse(player, c.curse) } : c),
   };
+  if (player.upgradeCounts.tax) {
+    state.stock = state.stock.map(item => ({ ...item, cost: priceFor(player, item.cost) }));
+    for (const item of [...state.services, state.reroll]) item.cost = priceFor(player, item.cost);
+  }
+  return state;
 }
 
 export { getUpgrade };

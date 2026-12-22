@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { FINAL_SECTOR } from './constants.js';
+import { CURSES, canCurse } from './curses.js';
 
 const cores = v => ({ kind: 'cores', v });
 const RARE = { kind: 'rare' };
@@ -99,6 +100,21 @@ export const CONTRACTS = [
     done: g => g.ctr.splitters >= 35,
     progress: g => `${g.ctr.splitters} / 35 Splitters destroyed`,
   },
+  ...[
+    ['Open Channel', 'megaphone', 850],
+    ['Cut Corners', 'fuel', 700],
+    ['Ceasefire', 'empathy', 900],
+    ['Downsizing', 'smallarms', 900],
+  ].map(([name, curse, value]) => {
+    const effect = CURSES.find(c => c.id === curse);
+    return {
+      id: 'deal_' + curse, name, curse, scope: 'sector', reward: cores(value),
+      modifier: curse, modifierText: effect.name + ' · ' + effect.desc,
+      desc: 'The crew gets cores immediately. The signing pilot takes this curse for the run.',
+      requires: g => [...g.players.values()].some(p => canCurse(p, curse)),
+      fail: () => false, done: () => true, progress: () => effect.name,
+    };
+  }),
   {
     // The one job on the board at the last Starbase. There is no sector after
     // this, so a cores payout would be worthless — a medal is the only reward
@@ -147,6 +163,7 @@ export function rollContracts(g, n = 2) {
 export function publicView(c, g) {
   return {
     id: c.id, name: c.name, desc: c.desc,
+    ...(c.curse ? { curse: c.curse } : {}),
     scope: c.scope, reward: rewardText(c, g), modifier: c.modifierText,
   };
 }

@@ -1,8 +1,9 @@
 # ★ STARFALL COVENANT
 
 An online multiplayer, level-based **roguelite co-op arcade shooter** in the spirit of Galaga.
-Up to 4 pilots share a crew, fly 26 sectors, draft upgrades between every wave, drink between
-bosses, and share one pool of lives. No build step, no npm packages — just Node and a browser.
+Fly 26 sectors, draft upgrades between waves and share a pool of lives with your crew.
+Standard and Coopetition support up to four pilots. Throne Race supports up to six
+across two crews. The game runs with Node and a browser.
 
 ---
 
@@ -97,7 +98,8 @@ One player clicks **CREATE CREW** and shares the 4-letter code. Everyone else ty
 
 Starting in sector 3, roughly **one eligible sector in eight** is replaced by one of five seeded
 anomalies. They never replace bosses or combine with an ambush. A pinned alert remains on screen
-for the entire sector; in Throne Race, both crews receive the same anomaly.
+for the entire sector. Both Throne Race crews share that roll. Contracts and sabotage
+can add hazards to otherwise quiet sectors for just one crew.
 
 - **Blackout** restricts the view to a visibility bubble around your own ship.
 - **Ace Squadron** replaces the normal formation with a smaller flight made entirely of Elites.
@@ -156,6 +158,10 @@ Beyond the grunts, weavers, shooters, tanks and elites:
   pick a target.
 - **Splitters** arrive in sectors 3–4: light formation hulls that break into up to two weak Minions
   when destroyed, space permitting. The children count as kills but carry no additional salvage.
+- **Repeaters** start replacing Shooters in sector 12. They have 5 base HP and fire twice
+  along the same heading, 0.18 seconds apart. Moving out of the first shot's path helps
+  you dodge the second. As the run progresses, more Shooter slots go to Repeaters,
+  Tanks, Cantors, Bastions and back-row Mine Layers.
 - **Bastions** appear from sector 11 and lob **artillery shells** at the ground you are standing
   on *right now*. The shell paints a marked circle where it will land, tightens the reticle as
   it falls, and then detonates in a blast radius for two hull — catching wingmen and anyone
@@ -167,6 +173,13 @@ Beyond the grunts, weavers, shooters, tanks and elites:
   A mine guides toward a pilot, loses acceleration as it closes, and brakes harder with age
   until it locks in place nearby. It lingers as an obstacle before bursting into a ten-round
   radial pattern; the Viziers use the same guidance with a shorter fuse.
+- **Sorcerers** have 12 base HP. In sectors 21–24 a 28% roll adds one, with a one-in-four
+  chance of a second. Their paired violet orbs travel 23% faster than standard enemy
+  rounds and jam weapons for 1.5 seconds on contact.
+  A second hit refreshes the jam. Neither the orbs nor the Sorcerers deal collision damage.
+  Only Throne Race sabotage brings them to boss fights. It adds an ambush every
+  sector, including bosses. Each ambush sends one Sorcerer in sectors 1–5, two in
+  6–10, three in 11–15, four in 16–20 and five in 21–26.
 
 ### The cockpit
 
@@ -271,8 +284,8 @@ for 0.55s — more than twice your own dash window, and long enough to cover the
 They also arrive phased when hired and get a grace window at the start of every sector, so a
 wingman bought at the Starbase isn't shot off your wing in the opening seconds of the next one.
 
-**Contracts** are a single crew-wide job taken from the board each visit — free to sign, but
-you only get one, and everyone's actions count toward it. Each card now also previews an
+**Contracts** give the crew one choice from the board per visit. Regular jobs track
+everyone's actions. Each regular card also previews an
 encounter modifier for the **next five sectors**, including the next boss. The modifier lasts
 for the whole chapter even if the job succeeds or fails early. Routes can bring more captive
 Tanks, Supernovas, Blackouts or ambushes; trade a smaller formation for more Elites; add a
@@ -282,6 +295,17 @@ others run until the next boss. A successful job still pays its requisition, cor
 the HUD keeps the **FULFILLED** or **FAILED** card and the active modifier visible until the
 next Starbase, where both reset for a fresh choice. The final Regicide card covers only the
 Emperor sector and adds 10% Emperor hull.
+
+**Curse contracts** pay every pilot immediately. Only the pilot who signs takes the
+permanent red curse. Signing uses the crew's contract for that visit. These deals
+can appear in any game mode before the final Starbase.
+
+| Deal | Cores per pilot | Curse for the signer |
+| --- | ---: | --- |
+| Open Channel | 850 | Taunting Megaphone |
+| Cut Corners | 700 | Cheap Fuel |
+| Ceasefire | 900 | Empathy |
+| Downsizing | 900 | Small Arms |
 
 ### Two currencies
 
@@ -314,7 +338,7 @@ Use a callsign containing both **iron** and **man** in either order. Capitalizat
 doesn't matter. Double-click **The Lads** in the hangar or lobby to reveal the
 blood-orange card. You can leave The Lads locked and keep the unlock after renaming.
 
-You start in **Mk-38** with three other suits in reserve and one stack of **Missile Pods**
+You start in **Mk-38** with two other suits in reserve and one stack of **Missile Pods**
 that stays with you across suit changes. Mk-38 has a second stack built in, so you have
 two while you wear it. The pilot has **1 HP**. The base gun deals **1.1 damage** per shot
 at **5 shots per second** for **5.5 DPS** before missiles and suit bonuses.
@@ -388,9 +412,9 @@ Mk-44 appears 40% larger in combat and keeps the standard suit hitbox.
 
 #### The Reliquary — *secret*
 
-Not on the roster, not in the hangar, and not listed here in any way you can act on. It is handed
-out for **reaching the Throne and losing there** — a defeat that pays. Once you have it, the
-Bulwark's card turns over on a double-click and shows something purple underneath.
+Lose your crew while **the Praetor is still alive in sector 15 or 20** to unlock the
+Reliquary. A Throne Race wipe counts before the checkpoint retry. A rival victory
+alone does not count. Double-click the Bulwark card to reveal the purple hull.
 
 **Two hull.** Thinner than anything on the open roster, with a worse gun too — 4.2 dps, below
 every open-roster hull. Every point of her value is in things a damage model cannot express.
@@ -449,8 +473,10 @@ the wipe resolves normally.
 
 #### The Last Light — *secret*
 
-Defeat the Emperor with the shared crew-life counter at **exactly zero** and every pilot present
-earns the Last Light. It hides behind the Scout card, which turns neon yellow on a double-click.
+Complete the **boss archive** in a single run by defeating the Warden, the Praetor,
+both Viziers and the Emperor. Each boss type counts once. Every pilot present earns
+the Last Light regardless of remaining crew lives. Double-click the Scout card to
+reveal the neon yellow hull.
 
 The bare ship is a pathetic **one-hull core**: 190 speed, a tactical jump, and a ponderous
 2.48-dps gun. Nine phased subsystems make the complete flagship a ten-hull composite and the
@@ -792,12 +818,13 @@ The host chooses the difficulty in the lobby. Normal is the default.
 | Normal | 10% | 5 | 50 | Sector 11 |
 | Hard | 18% | 5 | 50 | Sector 4 |
 
-Starting in sector 2, each sector adds the listed percentage of base HP. Tanks start
-at 10 HP, while Bastions and Mine Layers start at 8. In sector 11, a solo pilot
-faces a standard Tank with 10 HP on Easy, 20 on Normal or 28 on Hard.
+Starting in sector 2, each sector adds the listed percentage of base HP. Elites start
+at 18 HP, Tanks at 11, Bastions at 9 and Mine Layers at 8. In sector 11, a solo pilot
+faces a standard Tank with 11 HP on Easy, 22 on Normal or 31 on Hard.
 
-Bosses and summons use the same sector growth rate. Crew size, boss tiers, and
-contract modifiers still apply where relevant. Splitter children always have 1 HP.
+Bosses and summons use the same sector growth rate. Each additional pilot adds 25%
+of solo enemy HP, reaching 175% with four pilots. Boss tiers and contract modifiers
+still apply. Summoned Minions ignore crew size, and ordinary Splitter offspring have 1 HP.
 Hard also adds 30 percentage points to promotion chances, capped at 90%, and
 replaces the standard boss escort screen with Elites.
 
@@ -824,7 +851,14 @@ somebody new.
 
 ### Throne Race
 
-The third lobby game type splits exactly **2 or 4 pilots** into two balanced crews: 1v1 or 2v2.
+Throne Race supports **1v1, 2v1, 2v2, 3v2 and 3v3**. The host selects **Throne Race**
+in the lobby before the fifth or sixth pilot joins. Standard and Coopetition become
+available again when four or fewer pilots remain.
+
+Each pilot can pick **Crew A**, **Crew B** or **Auto**. Auto fills the smaller crew
+first. Each side needs one to three pilots, and crew sizes can differ by at most one.
+Enemy HP scales with the pilots on your own crew. In 3v2 the three-pilot crew faces
+150% of solo enemy HP and the pair faces 125%.
 Both crews launch on the same campaign seed, but each receives its own authoritative battle,
 enemy field, lives, scrap, drafts, contracts and Starbase. The opposing pilots never enter your
 combat snapshot; a dedicated flight panel reports their sector, lives, boss health and whether
@@ -837,9 +871,41 @@ intact. The rival simulation never pauses. Awards remain shared inside each race
 crossing to the opponents, while medals earned before the finish are banked normally for both
 sides.
 
-Teams are assigned alternately by join order and shown in the lobby as **Crew A** and **Crew B**.
-Use **RUN IT BACK** for another race with the same teams, or **BACK TO CREW** to change ships,
-difficulty or game type.
+Use **RUN IT BACK** to keep the lineup or **BACK TO CREW** to change crew preferences.
+
+#### Sabotage
+
+The first time a crew docks at each Starbase, the other crew earns one sabotage pick.
+That crew finishes its next sector and takes its reward first. If that sector ends at a
+Starbase, the choice comes after undocking and any Salvage Rights grants. All crewmates
+see the same options. The first valid selection wins. After 25 seconds the game picks
+at random. Multiple pending choices appear in order. Retries preserve sabotage and
+never grant extra choices for a repeat visit.
+
+Choose a crew penalty or a pilot curse. Crew penalties can add a Grunt ambush
+(2, 4, 6, 8 or 10 Grunts in the same sector brackets as Sorcerers),
+one Praetorian, one Sorcerer ambush or three mines each sector. **Harder Enemies**
+increases promotions and ordinary hull by 15%. Other picks add 10% boss hull, give
+quiet eligible sectors a 15% Supernova or Blackout chance, replace Splitter offspring
+with Grunts, or reduce retry lives from three to two. The retry penalty and Splitter
+change apply once per crew.
+
+For a curse, the attacking crew picks the effect and the game chooses a random eligible
+rival pilot. Curses appear in red in the pilot's refits, last for the run and cannot
+repeat on the same pilot.
+
+| Curse | Effect |
+| --- | --- |
+| Taunting Megaphone | Enemy rounds ahead drift toward the pilot. |
+| Sabotaged Hull | Lose one maximum hull, down to one. |
+| Embargo | Each sector reward has a 50% chance to offer one fewer choice. |
+| Empathy | Fire 20% slower. |
+| Small Arms | Deal 15% less damage and fire 15% smaller bullets. |
+| Bravado | Lose one second of respawn immunity, down to zero. |
+| Turkey Shoot | Lose 0.6 seconds of immunity after damage, down to zero. |
+| Sales Tax | Pay 10% more for Starbase stock and services. |
+| Cheap Fuel | Move 20% slower. |
+| Stage Fright | Take one damage upon entering a boss sector. |
 
 ### Awards
 
@@ -933,7 +999,6 @@ and repair drops more frequent.
 | Shared Fate | Contraband | After shields, a random wingman takes the entire hit and you gain 0.75 seconds of immunity. Evasive Maneuvers gives them a 50% chance to survive. Deployed Mecha-Man suits count. Golems and drones do not. |
 | The Snap | Contraband, Mecha-Man only | Hold Q for 1.5 seconds with three charges to dust half the enemies on the field. It destroys the suit you are wearing. One copy. |
 | Frenzy Module | Rare | A kill grants 15% fire rate for three seconds, up to three stacks. A second copy raises the bonus to 30% per stack. |
-| Taunting Megaphone | Contraband | Enemy fire above your ship drifts toward you. The closest eligible pilot wins if several carry one. One copy per pilot. |
 
 The strongest upgrades sit at the end of a **build path** rather than behind a lucky roll.
 They simply do not appear in your draft or on your shelf until you've earned the way in:
@@ -961,7 +1026,7 @@ Emperor. It cannot be failed, and it pays **one medal**, the only contract rewar
 the run. A cores payout would be worthless with no sector left to spend it in, so finishing the
 game quietly pays you for finishing the game.
 
-Contracts pay in one of two **requisition** tiers. The gentler jobs — Flawless Sortie, Escort
+Contracts that award a **requisition** use two tiers. The gentler jobs — Flawless Sortie, Escort
 Duty, Salvage Quota — now pay an **uncommon requisition**, which guarantees uncommon or better.
 The demanding ones still pay a **rare requisition**: rare or better, and the only place gated
 contraband can be smuggled in.
@@ -1043,6 +1108,8 @@ server/
   bosses.js     the boss roster and the shared attack primitives they draw from
   starbase.js   shop stock generation, service pricing, what a docked pilot sees
   contracts.js  the contract board — conditions, scopes and payouts
+  curses.js     pilot curses, immunity penalties, prices and bullet attraction
+  race.js       crew selection, Starbase triggers and sabotage choices
   ws.js         vendored RFC-6455 WebSocket server + client (zero dependencies)
   upgrades.js   the draft pool, including the Black Ledger risk tier
   ships.js      ship classes and the medal economy
@@ -1134,7 +1201,7 @@ proportional to how big it started — which turns bullet size from pure upside 
 |---|---|---|---|
 | **Big** (1.5) | Lancer, Bulwark | 840px | 1335px |
 | **Medium** (1.0) | Scout, Weaver, Reliquary, Last Light | 560px | 890px |
-| **Mecha-Man** (0.95) | Mecha-Man | 532px | 846px |
+| **Mecha-Man** (0.9) | Mecha-Man | 504px | 801px |
 | **Small** (0.72) | The Lads, Vanguard | 403px | 641px |
 
 The pilot band is 732px tall, so a big round crosses the whole arena and a small one does not.

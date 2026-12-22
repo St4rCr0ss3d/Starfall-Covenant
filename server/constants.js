@@ -1,5 +1,7 @@
 // Shared wire values live in a browser-loadable module.
 export { WORLD_W, WORLD_H, PLAYER_BAND_TOP } from '../public/protocol.js';
+import { MAX_PLAYERS } from '../public/protocol.js';
+export { MAX_PLAYERS, RACE_TEAM_SIZE, roomCapacity, PLAYER_COLORS } from '../public/protocol.js';
 
 // Players are confined to the lower band of the field (Galaga-style).
 // Pilots have the whole arena. This used to pen them into the bottom 42% of
@@ -16,10 +18,7 @@ export const TICK_MS = 1000 / TICK_HZ;
 // less traffic than 30Hz, which is what a wifi link actually chokes on.
 export const SNAPSHOT_EVERY = 3;
 
-export const MAX_PLAYERS = 4;
-
-export const PLAYER_COLORS = ['#3df5ff', '#ff4dd8', '#8cff4d', '#ffb020'];
-export const PLAYER_NAMES_FALLBACK = ['Cyan', 'Magenta', 'Lime', 'Amber'];
+export const PLAYER_NAMES_FALLBACK = ['Cyan', 'Magenta', 'Lime', 'Amber', 'Violet', 'Coral'];
 
 export const FINAL_SECTOR = 26;
 
@@ -53,6 +52,7 @@ export const PHASE = {
   COMBAT: 'combat',
   LEVEL_CLEAR: 'clear',
   DRAFT: 'draft',
+  SABOTAGE: 'sabotage',
   STARBASE: 'starbase',
   GAME_OVER: 'gameover',
   VICTORY: 'victory',
@@ -73,6 +73,8 @@ export const ENEMY_KIND = {
   SPLITTER: 11,   // early rank-and-file hull that breaks into two weak minions
   MINE_LAYER: 12, // late back-row ranged hull that seeds drifting mines
   MAULER: 13,    // armored melee diver
+  REPEATER: 14,
+  SORCERER: 15,
 };
 
 // Enemy projectile flavours (drives size, colour and behaviour on the client).
@@ -81,6 +83,7 @@ export const BULLET_KIND = {
   HEAVY: 1,   // slow, fat artillery shell
   MINE: 2,    // hangs in space, then detonates into a radial burst
   HEX: 3,     // the Vizier's sabotage bolt — applies a status effect
+  MAGIC: 4,   // non-damaging weapon jam
 };
 
 // Status effects the Vizier (and the Emperor) inflict on pilots.
@@ -132,7 +135,7 @@ function sectorRoll(seed, sector, salt = 0) {
   return (x >>> 0) / 4294967296;
 }
 
-export function anomalyFor(seed, sector, boosted = null) {
+export function anomalyFor(seed, sector, boosted = null, effects = {}) {
   if (sector < 3 || bossForSector(sector) !== null) return null;
   if (sectorRoll(seed, sector) < ANOMALY_CHANCE) {
     return ANOMALIES[Math.min(ANOMALIES.length - 1,
@@ -141,8 +144,12 @@ export function anomalyFor(seed, sector, boosted = null) {
   // A signed contract can add one specific anomaly without perturbing the
   // normal seeded roll (important for fair, replayable Throne Races).
   if (boosted === ANOMALY.SUPERNOVA || boosted === ANOMALY.BLACKOUT) {
-    return sectorRoll(seed, sector, 0x2ac47d31) < 0.10 ? boosted : null;
+    if (sectorRoll(seed, sector, 0x2ac47d31) < 0.10) return boosted;
   }
+  const extra = sectorRoll(seed, sector, 0x1a3d94c5);
+  const nova = (effects.supernovas || 0) * 0.15;
+  if (extra < nova) return ANOMALY.SUPERNOVA;
+  if (extra < nova + (effects.blackouts || 0) * 0.15) return ANOMALY.BLACKOUT;
   return null;
 }
 

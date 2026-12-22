@@ -2747,7 +2747,7 @@
     },
     "88d74520-fefa-44fd-be1f-6a81fdcbd368": {
       "name": "Irony Man",
-      "medals": 43,
+      "medals": 48,
       "unlocked": [
         "m_life",
         "m_wing",
@@ -2763,8 +2763,8 @@
         "m_invictus"
       ],
       "equipped": [
-        "m_bonus",
-        "m_life"
+        "m_hp",
+        "m_bonus"
       ],
       "ships": [
         "scout",
@@ -2778,7 +2778,7 @@
         "mecha"
       ],
       "best": 26,
-      "runs": 23,
+      "runs": 24,
       "achievements": [
         "warden",
         "reliquary_unlocked",
@@ -2952,6 +2952,89 @@
       "runs": 1,
       "achievements": [
         "warden"
+      ]
+    },
+    "bc73c7c3-ac4e-4ddd-947f-048a3573e82c": {
+      "name": "A",
+      "medals": 7,
+      "unlocked": [],
+      "equipped": [],
+      "ships": [
+        "scout",
+        "bulwark",
+        "mecha"
+      ],
+      "best": 26,
+      "runs": 1,
+      "achievements": [
+        "warden",
+        "mecha_unlocked",
+        "preator",
+        "generous",
+        "vizier",
+        "emperor",
+        "throne_race",
+        "together"
+      ]
+    },
+    "48571a27-6c42-4466-907c-9fb4f59c7d62": {
+      "name": "Superior ironman",
+      "medals": 4,
+      "unlocked": [],
+      "equipped": [],
+      "ships": [
+        "scout",
+        "bulwark",
+        "mecha"
+      ],
+      "best": 22,
+      "runs": 1,
+      "achievements": [
+        "warden",
+        "mecha_unlocked",
+        "preator"
+      ]
+    },
+    "d67f4cfc-77d3-498f-806e-6f0f0125ad32": {
+      "name": "Emma",
+      "medals": 0,
+      "unlocked": [
+        "m_dmg"
+      ],
+      "equipped": [
+        "m_dmg"
+      ],
+      "ships": [
+        "scout",
+        "bulwark",
+        "lancer"
+      ],
+      "best": 26,
+      "runs": 1,
+      "achievements": [
+        "warden",
+        "preator",
+        "generous",
+        "vizier",
+        "emperor",
+        "throne_race",
+        "together"
+      ]
+    },
+    "86ec9db5-90ff-4394-85ad-02ff6e73809c": {
+      "name": "Trumner",
+      "medals": 4,
+      "unlocked": [],
+      "equipped": [],
+      "ships": [
+        "scout",
+        "bulwark"
+      ],
+      "best": 22,
+      "runs": 1,
+      "achievements": [
+        "warden",
+        "preator"
       ]
     }
   }

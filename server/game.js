@@ -23,6 +23,8 @@ import {
   investCost, INVEST_MIN, INVEST_MAX, chargeBlocked, chargePrice, upgradePrice,
 } from './starbase.js';
 import { getContract, rollContracts, publicView } from './contracts.js';
+import { CURSES, canCurse, hitFrames, reviveFrames, priceFor, attractRound } from './curses.js';
+import { raceDock, promptSabotage, sabotage, sabotageChoices } from './race.js';
 import { ENEMY_FLAGS as EF, HUD_MECHANICS, steerVector, dashHeading } from '../public/protocol.js';
 
 const TAU = Math.PI * 2;
@@ -46,20 +48,23 @@ function mulberry32(a) {
 }
 
 // --- enemy archetypes ------------------------------------------------------
+const REPEATER_FROM = 12;
 const ARCHETYPES = {
   [ENEMY_KIND.GRUNT]:      { hp: 2,  r: 16, score: 60,  speed: 1.0,  fire: 0,   dive: 1.0, cores: 4 },
   [ENEMY_KIND.WEAVER]:     { hp: 3,  r: 15, score: 90,  speed: 1.35, fire: 0,   dive: 1.6, cores: 6 },
   [ENEMY_KIND.SHOOTER]:    { hp: 3,  r: 17, score: 120, speed: 0.95, fire: 2.6, dive: 0.8, cores: 8 },
-  [ENEMY_KIND.TANK]:       { hp: 10, r: 24, score: 200, speed: 0.7,  fire: 1.6, dive: 0.5, cores: 14 },
+  [ENEMY_KIND.REPEATER]:   { hp: 5,  r: 18, score: 165, speed: 0.95, fire: 1.8, dive: 0.7, cores: 11 },
+  [ENEMY_KIND.SORCERER]:   { hp: 12, r: 22, score: 350, speed: 0.85, fire: 1.2, dive: 0, cores: 24 },
+  [ENEMY_KIND.TANK]:       { hp: 11, r: 24, score: 200, speed: 0.7,  fire: 1.6, dive: 0.5, cores: 14 },
   // fires a three-round spread, so its cadence has to stay low — a screen with
   // several of these at the old rate produced an undodgeable curtain
-  [ENEMY_KIND.ELITE]:      { hp: 16, r: 27, score: 420, speed: 1.1,  fire: 1.5, dive: 1.2, cores: 30 },
+  [ENEMY_KIND.ELITE]:      { hp: 18, r: 27, score: 420, speed: 1.1,  fire: 1.5, dive: 1.2, cores: 30 },
   [ENEMY_KIND.MINION]:     { hp: 1,  r: 12, score: 25,  speed: 1.5,  fire: 0,   dive: 2.0, cores: 2 },
   // supports — they never dive far, they sit behind the wave and prop it up
   [ENEMY_KIND.WARDER]:     { hp: 7,  r: 21, score: 240, speed: 0.8,  fire: 0,   dive: 0.15, cores: 16, aura: 165 },
   [ENEMY_KIND.CANTOR]:     { hp: 6,  r: 19, score: 230, speed: 0.9,  fire: 0.7, dive: 0.2,  cores: 16, aura: 200 },
   // late-sector artillery: slow, tough, lobs heavy shells
-  [ENEMY_KIND.BASTION]:    { hp: 8,  r: 26, score: 340, speed: 0.5,  fire: 0.85, dive: 0.1, cores: 24 },
+  [ENEMY_KIND.BASTION]:    { hp: 9,  r: 26, score: 340, speed: 0.5,  fire: 0.85, dive: 0.1, cores: 24 },
   [ENEMY_KIND.PRAETORIAN]: { hp: 42, r: 30, score: 800, speed: 1.0,  fire: 2.4, dive: 0,    cores: 60 },
   [ENEMY_KIND.SPLITTER]:   { hp: 4,  r: 18, score: 110, speed: 1.1,  fire: 0,    dive: 1.2, cores: 7 },
   [ENEMY_KIND.MINE_LAYER]: { hp: 8,  r: 21, score: 270, speed: 0.7,  fire: 0.34, dive: 0,   cores: 18 },
@@ -226,6 +231,7 @@ export class Game {
     this.seed = opts.seed ?? (Math.random() * 1e9) | 0;
     this.rng = mulberry32(this.seed);
     this.diff = difficultyOf(opts.difficulty);
+    this.effects = {};
     this.nextId = 1;
     this.tick = 0;
 
@@ -413,7 +419,7 @@ export class Game {
     if (!this.coopetition || this.salvageOnly) return;
     if (this.phase === PHASE.DRAFT && !p.picked && !this.draftOrder.includes(id)) {
       const queueWasEmpty = this.draftOrder.length === 0;
-      p.offers = this.sharedOffers;
+      p.offers = this.sharedCardsFor(p);
       this.draftOrder.push(id);
       if (queueWasEmpty) this.phaseTimer = 30;
     }
@@ -430,7 +436,7 @@ export class Game {
   resetPlayerForRun(p) {
     const stats = baseStats(p.shipId, p.meta);
     p.stats = stats;
-    p.x = WORLD_W / 2 + (p.colorIdx - 1.5) * 90;
+    p.x = WORLD_W / 2 + (p.raceOffset ?? (p.colorIdx - 1.5)) * 90;
     p.y = WORLD_H - 110;
     p.vx = 0; p.vy = 0;
     p.hp = stats.maxHp; p.alive = true; p.out = false;
@@ -659,6 +665,8 @@ export class Game {
 
   // -- run lifecycle -------------------------------------------------------
   startRun() {
+    this.effects = {};
+    this.race = null;
     // crew-wide unlocks apply if any pilot has them equipped
     const anyHas = k => [...this.players.values()].some(p => p.meta?.[k]);
     this.lives = 3 + (anyHas('m_life') ? 1 : 0);
@@ -710,7 +718,7 @@ export class Game {
     for (const p of this.players.values()) {
       this.resetPlayerForRun(p);
       if (p.meta?.m_start) this.openingDrafts++;
-      if (p.meta?.m_bonus) signingBonus += 300;
+      if (p.meta?.m_bonus) signingBonus += 500;
     }
     this.awardCores(signingBonus, null, { crew: true });
 
@@ -732,7 +740,7 @@ export class Game {
   recoverRace(checkpoint) {
     this.runOver = false;
     this.finalStats = null;
-    this.lives = 3;
+    this.lives = this.effects.retry ? 2 : 3;
     this.cores = 0;
     this.level = Math.max(0, checkpoint | 0);
     this.contract = null;
@@ -749,9 +757,9 @@ export class Game {
     this.ebullets.length = 0; this.pickups.length = 0;
     this.spawnQueue.length = 0; this.events.length = 0;
     for (const p of this.players.values()) {
-      p.x = WORLD_W / 2 + (p.colorIdx - 1.5) * 90;
+      p.x = WORLD_W / 2 + (p.raceOffset ?? (p.colorIdx - 1.5)) * 90;
       p.y = WORLD_H - 110; p.vx = 0; p.vy = 0;
-      p.alive = true; p.out = false; p.respawn = 0; p.invuln = 180 + this.reviveGrace; p.ghost = 0;
+      p.alive = true; p.out = false; p.respawn = 0; p.invuln = reviveFrames(p, 180 + this.reviveGrace); p.ghost = 0;
       p.invictus = false;
       p.hp = p.stats.maxHp; p.shield = p.stats.shieldMax; p.shieldT = 0;
       p.cores = 0; p.invested = 0; p.sbPayout = null;
@@ -776,7 +784,8 @@ export class Game {
   }
 
   beginLevel() {
-    const undocking = this.phase === PHASE.STARBASE || this.salvageOnly;
+    const undocking = this.phase === PHASE.STARBASE || this.salvageOnly || this.race?.undocking;
+    if (this.race) this.race.undocking = false;
     this.salvageOnly = false;
     this.level += 1;
     this.phase = PHASE.LEVEL_INTRO;
@@ -786,7 +795,7 @@ export class Game {
     const modifier = this.chapterModifier();
     this.anomaly = anomalyFor(this.seed, this.level,
       modifier === 'supernovas' ? ANOMALY.SUPERNOVA
-        : modifier === 'blackouts' ? ANOMALY.BLACKOUT : null);
+        : modifier === 'blackouts' ? ANOMALY.BLACKOUT : null, this.effects);
     this.anomalyMaxTimer = this.anomaly === ANOMALY.SUPERNOVA
       ? supernovaTime(this.players.size) : 0;
     this.anomalyTimer = this.anomalyMaxTimer;
@@ -805,7 +814,7 @@ export class Game {
       if (undocking || p.out) restoreShipSystems(p);
       else if (p.stats.carrier) recallFighters(p);
       if (p.out) {
-        p.out = false; p.alive = true; p.hp = 1; p.invuln = 150 + this.reviveGrace;
+        p.out = false; p.alive = true; p.hp = 1; p.invuln = reviveFrames(p, 150 + this.reviveGrace);
         p.lightHalfRespawn = false;
         this.coreOnlyLastLight(p);
         if (p.mecha) occupy(p);
@@ -833,13 +842,20 @@ export class Game {
       }
     }
     this.spawnLevel(this.level);
+    if (boss) for (const p of this.alivePlayers()) {
+      if (!p.upgradeCounts.fright) continue;
+      const grace = p.invuln, ghost = p.ghost;
+      p.invuln = p.ghost = 0;
+      this.hurtPlayer(p, 1);
+      if (p.alive) { p.invuln = Math.max(grace, p.invuln); p.ghost = ghost; }
+    }
   }
 
   isBossLevel(n) { return bossForSector(n) !== null; }
 
   enemyHpMultiplier(level, crewSize = this.players.size) {
     const sector = 1 + Math.max(0, level - 1) * this.diff.hpPerSector;
-    return sector * (0.7 + 0.3 * Math.max(1, crewSize));
+    return sector * (1 + 0.25 * Math.max(0, crewSize - 1));
   }
 
   spawnLevel(n) {
@@ -850,7 +866,39 @@ export class Game {
     this.enemies.length = 0;
     this.spawnQueue = [];
     this.bossRef = null;
+    const fx = this.effects;
+    const ambushes = Math.min(2, fx.sorcerer || 0);
+    const packSize = Math.min(5, Math.ceil(n / 5));
+    const rare = n >= 20 && n <= FINAL_SECTOR && !this.isBossLevel(n) && this.rng() < .28
+      ? (this.rng() < .25 ? 2 : 1) : 0;
+    const extra = Math.min(Math.max(0, 2 - ambushes * packSize), rare);
+    const raiding = this.isBossLevel(n) || this.ambush || !!this.anomaly;
+    const patrols = fx.praetorian || 0;
+    this.spawnWave(n, hpMult, spMult, modifier, patrols, raiding ? 0 : extra);
+    if (patrols) {
+      for (let i = 0; i < patrols; i++) this.spawnPatrolPraetorian(hpMult, spMult);
+      const guards = this.enemies.filter(e => e.praetorian && !e.guardOf);
+      guards.forEach((e, i) => { e.x = e.sx = WORLD_W * (i + 1) / (guards.length + 1); });
+    }
+    // Queued raids wait for space under the row cap, even in boss sectors.
+    const pack = (kind, count, at) => {
+      const corner = Math.floor(this.rng() * 4);
+      for (let slot = 0; slot < count; slot++) this.spawnQueue.push({
+        kind, corner, slot, burst: count, at: at + slot * .12, hpMult, spMult, sabotage: true,
+      });
+    };
+    for (let i = 0; i < (fx.grunts || 0); i++) pack(ENEMY_KIND.GRUNT, 2 * packSize, 3 + i * 4);
+    const arrival = this.isBossLevel(n) ? 6 : 2;
+    for (let i = 0; i < ambushes; i++) pack(ENEMY_KIND.SORCERER, packSize, arrival + i * 4);
+    if (raiding) for (let i = 0; i < extra; i++) pack(ENEMY_KIND.SORCERER, 1, arrival + i * 4);
+    const mines = 3 * (fx.mines || 0);
+    for (let i = 0; i < mines; i++) {
+      this.spawnEnemyBullet(WORLD_W * (i + 1) / (mines + 1), 38,
+        Math.PI / 2, 120, BULLET_KIND.MINE, { fuse: 10 + i % 3 });
+    }
+  }
 
+  spawnWave(n, hpMult, spMult, modifier, reserved, casters) {
     const bossId = bossForSector(n);
     if (bossId) {
       const tier = n >= 25 ? 1 : (n % 10 === 0 ? 2 : 1);
@@ -902,9 +950,13 @@ export class Game {
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
+        if (!r && ((casters && c === 1) || (casters === 2 && c === cols - 2))) {
+          this.spawnFormationEnemy(ENEMY_KIND.SORCERER, c, r, cols, hpMult, spMult, order++);
+          continue;
+        }
         if (modifier === 'elite_screen' && (r + c) % 3 === 0) continue;
         // Reserve a berth for the contract's patrol even at full strength.
-        if (modifier === 'praetorian' && order === this.enemyCap - 1) continue;
+        if (order >= this.enemyCap - reserved - Number(modifier === 'praetorian')) continue;
         let kind = ENEMY_KIND.GRUNT;
         const roll = this.rng();
 
@@ -945,6 +997,15 @@ export class Game {
           if (kind === ENEMY_KIND.BASTION || kind === ENEMY_KIND.MINE_LAYER)
             kind = ENEMY_KIND.SHOOTER;
         }
+        if (kind === ENEMY_KIND.SHOOTER && n >= 8) {
+          const upgrade = this.rng() / this.shooterPressure(n);
+          if (r === 0 && n >= 18 && upgrade < .14) kind = ENEMY_KIND.MINE_LAYER;
+          else if (n >= 11 && upgrade < .26) kind = ENEMY_KIND.BASTION;
+          else if (upgrade < .36 && supports < supportCap) {
+            kind = ENEMY_KIND.CANTOR; supports++;
+          } else if (upgrade < .52) kind = ENEMY_KIND.TANK;
+          else if (n >= REPEATER_FROM && upgrade < 1) kind = ENEMY_KIND.REPEATER;
+        }
         this.spawnFormationEnemy(kind, c, r, cols, hpMult, spMult, order++);
       }
     }
@@ -955,11 +1016,13 @@ export class Game {
   spawnPatrolPraetorian(hpMult, spMult) {
     const e = this.spawnFormationEnemy(ENEMY_KIND.PRAETORIAN, 0, 0, 1,
       hpMult, spMult, this.enemies.length);
+    if (!e) return null;
     e.state = 'guard';
     e.praetorian = true;
     e.x = e.sx;
     e.y = -60;
     e.sy = 155;
+    return e;
   }
 
   /** A small, dense screen made entirely from the established Elite hull. */
@@ -1094,6 +1157,10 @@ export class Game {
     }
   }
 
+  shooterPressure(n) {
+    return Math.min(.93, .18 + (n - 8) * .04 + (this.effects.harder || 0) * .1);
+  }
+
   gauntletKind(n) {
     const r = this.rng();
     if (n >= 12 && r > 0.94) return ENEMY_KIND.ELITE;
@@ -1101,7 +1168,8 @@ export class Game {
     if (n >= 5 && r > 0.80) return ENEMY_KIND.TANK;
     if (n >= 6 && r > 0.74) return this.rng() < 0.5 ? ENEMY_KIND.WARDER : ENEMY_KIND.CANTOR;
     if (n >= 16 && r > 0.66) return ENEMY_KIND.MAULER;
-    if (r > 0.55) return ENEMY_KIND.SHOOTER;
+    if (r > 0.55) return n >= REPEATER_FROM && this.rng() < this.shooterPressure(n)
+      ? ENEMY_KIND.REPEATER : ENEMY_KIND.SHOOTER;
     if (r > 0.28) return ENEMY_KIND.WEAVER;
     return ENEMY_KIND.GRUNT;
   }
@@ -1145,13 +1213,13 @@ export class Game {
 
   spawnRaider(q) {
     const modifier = this.chapterModifier();
-    const kind = modifier === 'splitters' && q.kind === ENEMY_KIND.GRUNT
+    const kind = !q.sabotage && modifier === 'splitters' && q.kind === ENEMY_KIND.GRUNT
       ? ENEMY_KIND.SPLITTER
       : modifier === 'splitters' && (q.kind === ENEMY_KIND.BASTION || q.kind === ENEMY_KIND.MINE_LAYER)
         ? ENEMY_KIND.SHOOTER : q.kind;
     const a = ARCHETYPES[kind];
     const c = CORNERS[q.corner];
-    const hp = Math.max(1, Math.round(a.hp * q.hpMult));
+    const hp = Math.max(1, Math.round(a.hp * q.hpMult * this.enemyStrength()));
     // the pack shares a waypoint, each raider offset a little within it
     const spread = 46;
     const off = (q.slot ?? 0) - ((q.burst ?? 1) - 1) / 2;
@@ -1193,8 +1261,8 @@ export class Game {
     // Hard mode opens the promotion ladder far earlier and leans on it much
     // harder — the sector you fight in stays the same, the roster does not.
     const d = this.diff;
-    const chance = n < d.promoteFrom ? 0
-      : Math.min(0.9, (n < 16 ? 0.28 : n < 21 ? 0.50 : 0.72) + d.promoteBoost);
+    const chance = Math.min(.9, (this.effects.harder || 0) * .15 +
+      (n < d.promoteFrom ? 0 : (n < 16 ? .28 : n < 21 ? .50 : .72) + d.promoteBoost));
     if (chance === 0 || this.rng() >= chance) return kind;
 
     // deeper sectors promote further up the ladder
@@ -1216,6 +1284,8 @@ export class Game {
     return { x, y };
   }
 
+  enemyStrength() { return 1 + .15 * (this.effects.harder || 0); }
+
   spawnFormationEnemy(kind, col, row, cols, hpMult, spMult, order) {
     if (this.chapterModifier() === 'splitters') {
       if (kind === ENEMY_KIND.GRUNT) kind = ENEMY_KIND.SPLITTER;
@@ -1225,7 +1295,7 @@ export class Game {
     const a = ARCHETYPES[kind];
     const slot = this.slotPos(col, row, cols);
     const fromLeft = order % 2 === 0;
-    const hp = Math.max(1, Math.round(a.hp * hpMult));
+    const hp = Math.max(1, Math.round(a.hp * hpMult * this.enemyStrength()));
     return this.addEnemy({
       id: this.id(), kind, r: a.r,
       hp, maxHp: hp,
@@ -1255,7 +1325,8 @@ export class Game {
   // -- bosses --------------------------------------------------------------
   spawnBoss(bossId, tier, hpMult, spMult) {
     const def = BOSSES[bossId];
-    const hp = Math.round(def.baseHp * hpMult * (1 + (tier - 1) * def.hpPerTier));
+    const hp = Math.round(def.baseHp * hpMult * (1 + (tier - 1) * def.hpPerTier) *
+      (1 + .1 * (this.effects.boss || 0)));
     const b = this.addEnemy({
       id: this.id(), kind: ENEMY_KIND.BOSS, bt: bossId, r: def.radius + (tier - 1) * 4,
       hp, maxHp: hp, speed: 0.5 * spMult,
@@ -1278,10 +1349,11 @@ export class Game {
   decoysOf(b) { return this.enemies.filter(e => e.guardOf === b.id && e.decoy); }
 
   spawnMinion(b, { dive = false, orbit = false, weak = false, index = 0, count = 1 } = {}) {
-    // Boss minions scale with sector alone. Splitter children always have 1 HP.
-    const kind = ENEMY_KIND.MINION;
+    const reinforced = weak && this.effects.splitters;
+    const kind = reinforced ? ENEMY_KIND.GRUNT : ENEMY_KIND.MINION;
     const a = ARCHETYPES[kind];
-    const hp = weak ? 1 : Math.round(a.hp * this.enemyHpMultiplier(this.level, 1) * (orbit ? 3 : 1));
+    const hp = reinforced ? Math.round(a.hp * this.enemyHpMultiplier(this.level) * this.enemyStrength())
+      : weak ? 1 : Math.round(a.hp * this.enemyHpMultiplier(this.level, 1) * (orbit ? 3 : 1));
     // Summoned escorts each get their own slot in a line across the top, so a
     // wave that survives its dive re-forms spread out instead of stacking up.
     const spacing = Math.min(160, (WORLD_W - 260) / Math.max(1, count));
@@ -1325,8 +1397,19 @@ export class Game {
   }
 
   // -- draft ---------------------------------------------------------------
+  rollEmbargo(p) {
+    return !!(this.level > 0 && p.upgradeCounts.embargo && this.rng() < .5);
+  }
+
+  sharedCardsFor(p) {
+    return p.embargoed && this.sharedOffers.length > 1 ? this.sharedOffers.slice(0, -1) : this.sharedOffers;
+  }
+
   /** How many cards this pilot sees. The Black Ledger is worth one extra. */
-  draftSlotsFor(p) { return 3 + (p.meta?.m_risk ? 1 : 0); }
+  draftSlotsFor(p) {
+    const withheld = this.rollEmbargo(p);
+    return 3 + (p.meta?.m_risk ? 1 : 0) - (withheld ? 1 : 0);
+  }
 
   /** How many items are on this pilot's Starbase shelf. */
   stockSlotsFor(p) { return 3 + (p.meta?.m_stock ? 2 : 0); }
@@ -1365,7 +1448,11 @@ export class Game {
         ...(tier ? { rarity: tier, contraband: tier === 'rare' ? CONTRABAND_REQUISITION : 0 } : {}),
         players: pilots, exclude: this.crewUniques,
       }) : [];
-      for (const p of pilots) { p.offers = this.sharedOffers; p.picked = null; }
+      for (const p of pilots) {
+        p.embargoed = this.rollEmbargo(p);
+        p.offers = this.sharedCardsFor(p);
+        p.picked = null;
+      }
     } else for (const p of pilots) {
       // the Black Ledger widens its owner's draft, not the whole crew's
       // only the rare tier smuggles contraband; that is what makes it the prize
@@ -1391,7 +1478,7 @@ export class Game {
     if (this.coopetition) {
       this.sharedOffers = this.sharedOffers.filter(o => o.id !== upgradeId);
       this.draftOrder.shift();
-      for (const q of this.players.values()) if (!q.picked) q.offers = this.sharedOffers;
+      for (const q of this.players.values()) if (!q.picked) q.offers = this.sharedCardsFor(q);
       if (this.draftOrder.length) this.phaseTimer = 30;
       else this.phaseTimer = Math.min(this.phaseTimer, 1.2);
     } else if ([...this.players.values()].every(q => q.picked)) {
@@ -1477,6 +1564,30 @@ export class Game {
     }
   }
 
+  applyCurse(p, id) {
+    const curse = CURSES.find(c => c.id === id);
+    if (!curse || !canCurse(p, id)) return false;
+    p.upgradeCounts[id] = 1;
+    p.upgradeList.push({ ...curse });
+    // A curse can arrive mid-combat. Never run the normal refit shield refill.
+    if (['empathy', 'smallarms', 'fuel', 'sabotaged'].includes(id)) {
+      refit(p, this.rng, () => {
+        if (id === 'empathy') p.stats.fireRate *= .8;
+        if (id === 'smallarms') {
+          p.stats.damage *= .85;
+          p.stats.bulletSize *= .85;
+        }
+        if (id === 'fuel') p.stats.speed *= .8;
+        if (id === 'sabotaged') {
+          p.stats.maxHp--;
+          p.hp = Math.min(p.hp, p.stats.maxHp);
+        }
+      });
+      if (p.ll && id === 'sabotaged') this.reconcileLastLightMax(p, p.stats.maxHp);
+    }
+    return true;
+  }
+
   applyUpgrade(p, u) {
     if (u.crewUnique) {
       if (this.crewUniques.has(u.id)) return;
@@ -1524,6 +1635,14 @@ export class Game {
     if (!this.contractOffers.some(o => o.id === id)) return false;
     const c = getContract(id);
     if (!c) return false;
+    if (c.curse) {
+      const p = this.players.get(playerId);
+      if (!p || !this.applyCurse(p, c.curse)) return false;
+      this.contractOffers = [];
+      this.emit('contract', { p: playerId });
+      this.payContract(c);
+      return true;
+    }
     this.contract = { id: c.id, sectorsHeld: 0 };
     this.chapterContract = { id: c.id, endLevel: Math.min(FINAL_SECTOR, this.level + 5) };
     this.contractResult = null;
@@ -1598,6 +1717,7 @@ export class Game {
 
   // -- starbase ------------------------------------------------------------
   beginStarbase() {
+    raceDock(this);
     this.phase = PHASE.STARBASE;
     // The previous chapter's card and encounter rules end only on docking.
     this.chapterContract = null;
@@ -1626,7 +1746,7 @@ export class Game {
         p.invested = 0;
         this.emit('payout', { p: p.id, paid, up: paid >= p.sbPayout.staked ? 1 : 0 });
       }
-      if (p.out) { p.out = false; p.alive = true; p.hp = 1; p.invuln = 150 + this.reviveGrace; }
+      if (p.out) { p.out = false; p.alive = true; p.hp = 1; p.invuln = reviveFrames(p, 150 + this.reviveGrace); }
       if (p.mecha && p.alive && p.mecha.pilot.state === 'lost') occupy(p);
       restoreShipSystems(p);
       p.shield = p.stats.shieldMax;          // the dock tops your barrier up
@@ -1660,7 +1780,7 @@ export class Game {
       const item = p.sbStock[idx];
       const u = getUpgrade(upId);
       if (!u || this.crewUniques.has(u.id)) return false;
-      if (!this.spendCores(p, item.cost)) return false;
+      if (!this.spendCores(p, priceFor(p, item.cost))) return false;
       p.sbStock.splice(idx, 1);
       p.sbBought.push({ id: u.id, name: u.name });
       this.applyUpgrade(p, u);
@@ -1673,7 +1793,7 @@ export class Game {
 
     if (svc === 'repair') {
       if (hullCount(p) >= p.stats.maxHp && !(p.ll?.lost.length)) return false;
-      const cost = p.stats.freeRepair ? 0 : servicePrice('repair', this.level);
+      const cost = priceFor(p, p.stats.freeRepair ? 0 : servicePrice('repair', this.level));
       if (!this.spendCores(p, cost)) return false;
       this.healPlayer(p, 1);
       this.emit('buy', { p: playerId, k: 'repair' });
@@ -1681,7 +1801,7 @@ export class Game {
     }
 
     if (svc === 'life') {
-      const cost = servicePrice('life', this.level, this.livesBought);
+      const cost = priceFor(p, servicePrice('life', this.level, this.livesBought));
       if (!this.spendCores(p, cost)) return false;
       this.lives += 1;
       this.livesBought += 1;
@@ -1692,7 +1812,7 @@ export class Game {
     if (svc === 'charge') {
       // the same test the shop greys the card out with
       if (chargeBlocked(p)) return false;
-      const cost = chargePrice(p, this.level);
+      const cost = priceFor(p, chargePrice(p, this.level));
       if (!this.spendCores(p, cost)) return false;
       p.charges++;
       this.emit('buy', { p: playerId, k: 'charge' });
@@ -1701,7 +1821,7 @@ export class Game {
 
     if (svc === 'wingman') {
       if (hiredCount(p) >= MAX_WINGMEN) return false;
-      const cost = servicePrice('wingman', this.level, p.wingBought || 0);
+      const cost = priceFor(p, servicePrice('wingman', this.level, p.wingBought || 0));
       if (!this.spendCores(p, cost)) return false;
       p.wingBought = (p.wingBought || 0) + 1;
       this.addWingman(p);
@@ -1711,7 +1831,7 @@ export class Game {
 
     if (svc === 'reroll') {
       const free = p.sbFreeRerolls > 0;
-      const cost = free ? 0 : servicePrice('reroll', this.level, p.sbRerolls || 0);
+      const cost = free ? 0 : priceFor(p, servicePrice('reroll', this.level, p.sbRerolls || 0));
       if (!this.spendCores(p, cost)) return false;
       if (free) p.sbFreeRerolls--;
       else p.sbRerolls = (p.sbRerolls || 0) + 1;
@@ -1724,7 +1844,7 @@ export class Game {
     // Invest in Starcoin — each pilot owns one independent position.
     if (svc === 'invest') {
       if (p.invested > 0 || this.level + 1 >= FINAL_SECTOR) return false;
-      const cost = investCost(this.level);
+      const cost = priceFor(p, investCost(this.level));
       if (!this.spendCores(p, cost)) return false;
       p.invested = cost;
       this.investCount++;
@@ -1735,7 +1855,7 @@ export class Game {
 
     // Tip the Server — cheap, repeatable, and the only luck you can simply buy
     if (svc === 'tip') {
-      const cost = servicePrice('tip', this.level, p.sbTips || 0);
+      const cost = priceFor(p, servicePrice('tip', this.level, p.sbTips || 0));
       if (!this.spendCores(p, cost)) return false;
       p.sbTips = (p.sbTips || 0) + 1;
       this.tipCount++;                     // the bar tab resets, the run total does not
@@ -1799,6 +1919,13 @@ export class Game {
           else this.nextSector();
         }
         return;
+      case PHASE.SABOTAGE:
+        this.phaseTimer -= dt;
+        if (this.phaseTimer <= 0) {
+          const choices = sabotageChoices(this);
+          sabotage(this, this.race.queue[0].sector, choices[Math.floor(this.rng() * choices.length)].id);
+        }
+        return;
       case PHASE.STARBASE:
         if (!this.sbCountdown) return;          // the clock waits for the crew
         this.phaseTimer -= dt;
@@ -1818,6 +1945,7 @@ export class Game {
   nextSector() {
     // Boss sectors have no ordinary draft. Show the grants once the shop closes.
     if (this.pendingSalvage.length) return this.beginDraft('SALVAGE RIGHTS', true);
+    if (promptSabotage(this)) return;
     if (this.level >= FINAL_SECTOR) { this.phase = PHASE.VICTORY; this.finish(true); }
     else this.beginLevel();
   }
@@ -1848,6 +1976,7 @@ export class Game {
     // a running battle isn't over until the last wave has come and gone
     if (this.enemies.length === 0 && this.spawnQueue.length === 0 && !this.suitRescuePending()) {
       this.phase = PHASE.LEVEL_CLEAR;
+      if (this.race) this.race.clears++;
       this.phaseTimer = 2.6;
       this.banner = this.level >= FINAL_SECTOR ? 'THE THRONE IS EMPTY' : 'SECTOR CLEAR';
       this.score += 250 * this.level;
@@ -1938,7 +2067,7 @@ export class Game {
             p.invictus = false;
             restoreShipSystems(p);
             p.shield = p.stats.shieldMax;
-            p.invuln = 140 + this.reviveGrace;
+            p.invuln = reviveFrames(p, 140 + this.reviveGrace);
             p.x = clamp(p.x, 60, WORLD_W - 60);
             p.y = WORLD_H - 110;
             this.emit('spawn', { x: p.x, y: p.y, c: p.colorIdx });
@@ -3139,7 +3268,7 @@ export class Game {
     if (!owner || owner.alive) return false;
     owner.alive = true; owner.out = false;
     owner.invictus = false;
-    owner.hp = 1; owner.respawn = 0; owner.invuln = 120 + this.reviveGrace;
+    owner.hp = 1; owner.respawn = 0; owner.invuln = reviveFrames(owner, 120 + this.reviveGrace);
     owner.lightHalfRespawn = false;
     restoreShipSystems(owner);
     if (owner.mecha && owner.mecha.pilot.state === 'lost') occupy(owner);
@@ -3447,13 +3576,13 @@ export class Game {
   hurtPlayer(p, amount) {
     if (!p.alive || p.invuln > 0 || p.ghost > 0 || amount <= 0) return;
     if (p.shield > 0) {
-      p.shield--; p.shieldT = 0; p.invuln = 40;
+      p.shield--; p.shieldT = 0; p.invuln = hitFrames(p, 40);
       this.emit('shieldhit', { x: p.x, y: p.y, c: p.colorIdx });
       return;
     }
     // Solar Mantle is its own regenerating layer, not ordinary upgrade shield.
     if (p.stats.lastLight && p.ll && this.lightOnline(p, 'mantle') && p.ll.mantle > 0) {
-      p.ll.mantle--; p.ll.mantleT = 0; p.invuln = 40;
+      p.ll.mantle--; p.ll.mantleT = 0; p.invuln = hitFrames(p, 40);
       this.addParadox(p, LAST_LIGHT.paradoxMantle);
       this.emit('shieldhit', { x: p.x, y: p.y, c: p.colorIdx });
       return;
@@ -3465,7 +3594,7 @@ export class Game {
       const wing = p.wing[n === 1 ? 0 : Math.min(n - 1, Math.floor(this.rng() * n))];
       this.emit('fate', { x: p.x, y: p.y, x2: wing.x, y2: wing.y, c: p.colorIdx });
       this.hitWingman(p, wing);
-      p.invuln = SHARED_FATE_GRACE * 60;
+      p.invuln = hitFrames(p, SHARED_FATE_GRACE * 60);
       return wing;
     }
     if (p.stats.lastLight && p.ll) {
@@ -3494,7 +3623,7 @@ export class Game {
       p.moxie = Math.max(SQUAD.moxieMin, (p.moxie ?? SQUAD.moxieMin) * SQUAD.moxieHurt);
     }
     const beacon = this.beaconFor(p);
-    p.invuln = p.stats.invulnAfterHit + (beacon ? LAST_LIGHT.beaconGrace * 60 : 0);
+    p.invuln = hitFrames(p, p.stats.invulnAfterHit + (beacon ? LAST_LIGHT.beaconGrace * 60 : 0));
     if (beacon) this.addParadox(beacon, LAST_LIGHT.paradoxBeacon);
     this.ctr.hull += amount;
     this.emit('hurt', { x: p.x, y: p.y, c: p.colorIdx });
@@ -3550,9 +3679,9 @@ export class Game {
     return cost;
   }
 
-  applyStatus(p, status) {
+  applyStatus(p, status, duration = null) {
     if (!p.alive || p.ghost > 0) return;
-    const dur = status === STATUS.JAM ? 2.4 : status === STATUS.SCRAMBLE ? 3.2 : 4.0;
+    const dur = duration ?? (status === STATUS.JAM ? 2.4 : status === STATUS.SCRAMBLE ? 3.2 : 4.0);
     p.fx[status] = Math.max(p.fx[status] || 0, dur);
     this.emit('hex', { x: p.x, y: p.y, c: p.colorIdx, s: status });
   }
@@ -3721,6 +3850,13 @@ export class Game {
       }
 
       // shooting
+      // Store the original heading and speed so a pilot can dodge both shots
+      // by leaving the firing lane. A stun or stasis pauses the second shot.
+      if (e.followup && (e.followup.t -= sdt) <= 0) {
+        const { angle, speed, kind } = e.followup;
+        this.spawnEnemyBullet(e.x, e.y, angle, speed, kind);
+        e.followup = null;
+      }
       if (e.fireRate > 0 && alive.length) {
         e.fireT -= fireDt * (e.buffed ? CANTOR_RATE : 1);
         if (e.fireT <= 0) {
@@ -3749,6 +3885,13 @@ export class Game {
                 });
               this.emit('mine', { x: e.x, y: e.y });
             }
+          } else if (e.kind === ENEMY_KIND.REPEATER || e.kind === ENEMY_KIND.SORCERER) {
+            const angle = Math.atan2(tgt.y - e.y, tgt.x - e.x);
+            const magic = e.kind === ENEMY_KIND.SORCERER;
+            const kind = magic ? BULLET_KIND.MAGIC : BULLET_KIND.NORMAL;
+            const speed = magic ? spd * 1.23 : spd;
+            this.spawnEnemyBullet(e.x, e.y, angle, speed, kind);
+            e.followup = { t: .18, angle, speed, kind };
           } else if (e.kind === ENEMY_KIND.ELITE) {
             const ang = Math.atan2(tgt.y - e.y, tgt.x - e.x);
             for (let k = -1; k <= 1; k++) this.spawnEnemyBullet(e.x, e.y, ang + k * 0.22, spd);
@@ -3808,7 +3951,8 @@ export class Game {
   }
 
   spawnEnemyBullet(x, y, ang, spd, kind = BULLET_KIND.NORMAL, extra = {}) {
-    const r = kind === BULLET_KIND.HEAVY ? 14 : kind === BULLET_KIND.MINE ? 11 : kind === BULLET_KIND.HEX ? 9 : 7;
+    const r = kind === BULLET_KIND.HEAVY ? 14 : kind === BULLET_KIND.MINE ? 11
+      : kind === BULLET_KIND.MAGIC ? 10 : kind === BULLET_KIND.HEX ? 9 : 7;
     const mine = kind === BULLET_KIND.MINE;
     const fuse = mine && Number.isFinite(extra.fuse) ? extra.fuse : MINE_MOTION.defaultFuse;
     const bullet = {
@@ -3916,7 +4060,7 @@ export class Game {
 
     const pilots = this.alivePlayers();
     const snares = pilots.filter(p => p.snareT > 0);
-    const taunts = pilots.filter(p => p.stats.megaphone);
+    const magnets = pilots.filter(p => p.upgradeCounts.megaphone);
     for (let i = this.ebullets.length - 1; i >= 0; i--) {
       const b = this.ebullets[i];
       // Overlapping fields count only once. Exposure pauses outside the field.
@@ -3938,22 +4082,7 @@ export class Game {
         b.r = b.fullRadius * (1 - b.exposure / SNARE.dissolve);
       }
 
-      // Pull toward the closest megaphone facing this round. Move the
-      // associated warning mark or orbit too, keeping its trajectory valid.
-      let lure = null, nearest = Infinity;
-      for (const p of taunts) {
-        if (b.y >= p.y) continue;
-        const d2 = dist2(b.x, b.y, p.x, p.y);
-        if (d2 < nearest) { lure = p; nearest = d2; }
-      }
-      if (lure) {
-        const pull = Math.min(1, 115 * dt * (b.snared ? SNARE.slow : 1) / Math.sqrt(nearest));
-        const dx = (lure.x - b.x) * pull, dy = (lure.y - b.y) * pull;
-        b.x += dx; b.y += dy;
-        if (b.tx !== undefined) { b.tx += dx; b.ty += dy; }
-        if (b.orb) { b.orb.cx += dx; b.orb.cy += dy; }
-      }
-
+      if (magnets.length) attractRound(b, magnets, dt * (b.snared ? SNARE.slow : 1));
       if (b.k === BULLET_KIND.HEAVY && b.tx !== undefined) {
         const dx = b.tx - b.x, dy = b.ty - b.y;
         const step = Math.hypot(b.vx, b.vy) * dt;
@@ -4190,8 +4319,7 @@ export class Game {
       }
     }
 
-    // The shell is the enemy; the two children are deliberately one-hull,
-    // barren Minions so a Splitter cannot print extra salvage.
+    // Splitter children carry no salvage, including reinforced Grunts.
     if (e.kind === ENEMY_KIND.SPLITTER) {
       for (let i = 0; i < 2; i++) {
         this.spawnMinion(e, { dive: true, weak: true, index: i, count: 2 });
@@ -4385,6 +4513,17 @@ export class Game {
       const b = this.ebullets[i];
       let consumed = false;
 
+      // Magic only jams an exposed pilot. It never spends hull, shield,
+      // fighter, totem or panel health.
+      if (b.k === BULLET_KIND.MAGIC) {
+        const target = this.targetable().find(p => p.invuln <= 0 && this.playerHit(p, b.x, b.y, b.r));
+        if (target) {
+          this.applyStatus(target, STATUS.JAM, 1.5);
+          this.ebullets.splice(i, 1);
+        }
+        continue;
+      }
+
       // The Arc Barrier eats anything that reaches it, whoever it was aimed
       // at — which is the whole point of the hull. A crewmate tucked in behind
       // a Bulwark is genuinely covered.
@@ -4503,7 +4642,7 @@ export class Game {
     // enemy bodies -> wingmen
     for (let j = this.enemies.length - 1; j >= 0; j--) {
       const e = this.enemies[j];
-      if (!e) continue;          // chain kills shorten the list mid-loop
+      if (!e || e.kind === ENEMY_KIND.SORCERER) continue;
       let done = false;
       for (const p of this.players.values()) {
         const w = p.wing.find(x => {
@@ -4531,7 +4670,7 @@ export class Game {
     for (const p of this.alivePlayers()) {
       if (!p.arcOn) continue;
       for (const e of this.enemies) {
-        if (e.decoy || (e.stunT || 0) > 0) continue;
+        if (e.decoy || e.kind === ENEMY_KIND.SORCERER || (e.stunT || 0) > 0) continue;
         if (!this.arcBlock(p, { x: e.x, y: e.y, r: e.r }, ARC.ramCost)) continue;
         e.stunT = Math.max(e.stunT || 0, ARC.ramStun);
         this.emit('arcram', { x: e.x, y: e.y, c: p.colorIdx });
@@ -4565,7 +4704,7 @@ export class Game {
       // entry lane. A wave still waiting its turn to fly in is not on the field
       // yet and must not be able to run anyone over from off-screen — the same
       // rule the bullet pass already used.
-      if (e.state === 'entering' && e.t < 0) continue;
+      if (e.kind === ENEMY_KIND.SORCERER || (e.state === 'entering' && e.t < 0)) continue;
       for (const p of this.alivePlayers()) {
         if (p.ghost > 0) continue;
         if (!this.playerHit(p, e.x, e.y, e.r + 1)) continue;

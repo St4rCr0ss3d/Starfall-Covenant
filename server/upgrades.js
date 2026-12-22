@@ -194,9 +194,6 @@ export const UPGRADES = [
     requires: { stun: 1 },
     desc: 'Hits leave enemies crawling — but -30% bullet size',
     apply: p => { p.stats.slow += 1; p.stats.bulletSize *= 0.7; }, max: 1 },
-  { id: 'megaphone', name: 'Taunting Megaphone', rarity: 'contraband', risk: true,
-    desc: 'All enemy bullets in front of your ship curve toward you',
-    apply: p => { p.stats.megaphone = true; }, max: 1 },
   { id: 'overdrive', name: 'Redline Injectors', rarity: 'contraband', risk: true,
     desc: 'Double speed and -20% dodge cooldown — but you deal 20% less damage',
     apply: p => {
