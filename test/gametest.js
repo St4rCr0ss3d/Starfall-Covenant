@@ -25,7 +25,7 @@ import {
 } from '../server/upgrades.js';
 import {
   SHIPS, baseStats, META_UPGRADES, LOADOUT_SLOTS, sanitiseLoadout, loadoutFlags,
-  ABILITIES, abilityFor, MAX_CHARGES, hullDps, isCarrier, FIGHTER, SQUAD, squadRadius, squadRate,
+  ABILITIES, abilityFor, MAX_CHARGES, SNAP as SHIP_SNAP, hullDps, isCarrier, FIGHTER, SQUAD, squadRadius, squadRate,
   RAIL, railScale, railStreakCap, ARC, arcPanelMax, arcPanelAt, arcReach, RIFT, riftExit,
   LOOM, SNARE, loomScale, SHOT, shotRange, shotRadius,
   CHOIR, SHRINE, TOTEM, choirMax, golemCost, reviveCost, totemCost,
@@ -7747,6 +7747,108 @@ function rollOffersHas(player, risky) {
     ok('a ram through a web removes the dead and only the dead',
       g.enemies.length === 2 && g.enemies.includes(es[1]) && g.enemies.includes(es[3]),
       g.enemies.map(e => es.indexOf(e) + ':' + e.hp).join(' '));
+  }
+}
+
+// The guard dies with its master, and takes nobody else along.
+{
+  const g = new Game({ seed: 4 });
+  const p = g.addPlayer(1, 'G', 'scout', {}, 0);
+  g.startRun(); g.level = 14; g.beginLevel();
+  for (let i = 0; i < 1200 && !g.enemies.some(e => e.isBoss && e.state !== 'entering'); i++) { p.invuln = 99; g.step(DT); }
+  const b = g.enemies.find(e => e.isBoss);
+  const others = g.enemies.filter(e => e !== b && e.guardOf !== b.id).length;
+  const guards = g.guardsOf(b).length;
+  g.killEnemy(b, p); g.dropEnemy(b);
+  ok('a fallen boss takes its guards with it and nothing else', guards > 0 &&
+    !g.enemies.some(e => e.guardOf === b.id) && g.enemies.length === others, `${guards} guards`);
+}
+
+// The Snap.
+{
+  const SNAP = SHIP_SNAP;
+  const field = (n, { ship = 'mecha', crew = [], suits = 1 } = {}) => {
+    const g = new Game({ seed: 9 });
+    const p = g.addPlayer(1, 'Ironman', ship, {}, 0);
+    crew.forEach((s, i) => g.addPlayer(i + 2, 'C' + i, s, {}, i + 1));
+    g.startRun(); g.phase = PHASE.COMBAT; g.level = 6; g.enemies.length = 0; g.spawnQueue.length = 0;
+    g.applyUpgrade(p, getUpgrade('snap'));
+    p.charges = 3; p.invuln = 0;
+    for (let i = 0; i < suits; i++) { g.setSuitHeld(1, true); g.setSuitHeld(1, false); }
+    for (let i = 0; i < n; i++) g.enemies.push({ id: g.id(), kind: 0, x: 200 + i * 40, y: 150, r: 14, hp: 9, maxHp: 9,
+      state: 'formation', t: 0, cores: 5, score: 10, speed: 1, fireRate: 0, sx: 200 + i * 40, sy: 150 });
+    return { g, p };
+  };
+  const hold = (g, secs) => {
+    const evs = [];
+    g.setAbilityHeld(1, true);
+    for (let i = 0; i < Math.round(secs * 60); i++) { g.events.length = 0; g.stepPlayers(DT, false); evs.push(...g.events); }
+    return evs;
+  };
+  {
+    const { g, p } = field(9);
+    const lives = g.lives, kills = p.kills, pilot = p.mecha.pilot;
+    const evs = hold(g, SNAP.hold + 0.05);
+    ok('the snap dusts half the field, rounded up', g.enemies.length === 4 && p.kills === kills + 5);
+    ok('and leaves the rest in shock', g.enemies.every(e => e.stunT === SNAP.shock));
+    ok('it pays nothing', g.pickups.length === 0 && !evs.some(e => e.t === 'pickup'));
+    ok('the crew is warned first', evs.findIndex(e => e.t === 'snapwarn') >= 0 &&
+      evs.findIndex(e => e.t === 'snapwarn') < evs.findIndex(e => e.t === 'snap'));
+    ok('it spends three charges and the suit', p.charges === 0 && !p.alive && pilot.state === 'lost');
+    for (let i = 0; i < 120 && !p.alive; i++) g.stepHulls(DT);
+    ok('a deployed suit brings the pilot back without costing a life', p.alive && p.mecha.pilot !== pilot && g.lives === lives);
+  }
+  {
+    const { g, p } = field(4, { suits: 0 });
+    const lives = g.lives;
+    p.shield = 1; p.stats.shieldMax = 1; p.invuln = 600;
+    hold(g, SNAP.hold + 0.05);
+    ok('no barrier softens the price, and with no suit out it costs a life', !p.alive && g.lives === lives - 1);
+  }
+  {
+    const { g, p } = field(6);
+    hold(g, 1); g.setAbilityHeld(1, false);
+    ok('letting go early costs nothing', p.alive && p.charges === 3 && g.enemies.length === 6 && !p.wing[0].laser);
+    g.setAbilityHeld(1, true); g.stepPlayers(DT, false); g.setAbilityHeld(1, false);
+    ok('a tap is still Solar Salvo', p.charges === 2 && p.wing[0].laser > 0);
+    p.abT = 0; p.wing[0].laser = 0;
+    g.setAbilityHeld(1, true);
+    ok('without three charges Q fires at once, as it always has', p.charges === 1 && !p.snapHeld);
+  }
+  {
+    const { g } = field(0);
+    const boss = { id: g.id(), kind: 5, isBoss: true, bt: 'warden', x: 600, y: 150, r: 60, hp: 200, maxHp: 200, state: 'fight', t: 0 };
+    const tank = { id: g.id(), kind: 2, captive: true, x: 300, y: 150, r: 24, hp: 9, maxHp: 9, state: 'formation', t: 0 };
+    const mark = { id: g.id(), kind: 0, bounty: true, x: 400, y: 150, r: 14, hp: 9, maxHp: 9, state: 'formation', t: 0 };
+    const late = { id: g.id(), kind: 0, x: 500, y: -60, r: 14, hp: 9, maxHp: 9, state: 'entering', t: -1 };
+    g.enemies.push(boss, tank, mark, late);
+    hold(g, SNAP.hold + 0.05);
+    ok('a boss bleeds 15% and flinches', Math.abs(boss.hp - 170) < 1e-6 && boss.stunT === SNAP.bossShock);
+    ok('captives, bounties and anything yet to arrive are spared', g.enemies.length === 4);
+    boss.hp = 1; g.players.get(1).alive = true; g.players.get(1).charges = 3; g.snap(g.players.get(1));
+    ok('and it can never finish one', boss.hp === 1 && g.enemies.includes(boss));
+  }
+  {
+    const { g } = field(4, { crew: ['scout'] });
+    const q = g.players.get(2);
+    q.invuln = 0; q.x = 400; q.vx = 0;
+    hold(g, SNAP.hold + 1 / 60);
+    const hp = q.hp;
+    g.hurtPlayer(q, 1);
+    g.setInput(2, { r: 1 }); const x = q.x;
+    for (let i = 0; i < 20; i++) g.stepPlayers(DT, false);
+    ok('a crewmate loses the stick but cannot be hurt', q.hp === hp && q.x === x);
+    for (let i = 0; i < 40; i++) g.stepPlayers(DT, false);
+    ok('and has it back half a second later', q.x > x);
+  }
+  {
+    const seen = (ship, stats) => {
+      const p = { shipId: ship, stats: { luck: 0, ...stats }, upgradeCounts: {} };
+      for (let i = 0; i < 4000; i++) if (rollOffers(p, 4, Math.random, { contraband: 0.5 }).some(o => o.id === 'snap')) return true;
+      return false;
+    };
+    ok('only Mecha-Man is ever offered it', seen('mecha') && SHIPS.every(s => s.id === 'mecha' || !seen(s.id)));
+    ok('and not once his reactor is gutted', !seen('mecha', { noAbility: true }));
   }
 }
 

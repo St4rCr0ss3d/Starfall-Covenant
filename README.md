@@ -352,6 +352,22 @@ crew-life and Reliquary rescue rules apply.
 for three seconds. Its beam hits every enemy in the column for 250% of that
 suit's damage every quarter second. You keep the charge if no suits are out.
 
+**The Snap** is a contraband refit only Mecha-Man is ever offered. With three charges
+loaded, hold **Q** for 1.5 seconds. You slow to 40% while the gauntlet fills, the whole
+crew sees a warning, and letting go early costs nothing. A tap is still Solar Salvo.
+
+- Half the regular enemies on the field, picked at random and rounded up, turn to dust.
+  They count as kills but drop nothing and set off no on-kill effects.
+- Bosses lose 15% of the health they have left, and it never kills one. A guarded Praetor
+  loses nothing, but his guards can be dusted.
+- Everything still flying freezes for 1.5 seconds, or half a second for a boss. Shots
+  already in the air keep coming.
+- Crewmates lose their controls for half a second and cannot be hurt while they do.
+- It burns out the suit you are wearing, through any barrier, armor or Shared Fate. A
+  deployed suit can fly in as usual. With none out it costs a crew life.
+
+Tanks carrying a captive and bounty targets are never dusted.
+
 The percentages below include each kit's effects and multiply your permanent
 build. Mk-44 has one extra point of armor under its Phase Barrier, even when
 deployed. A blue ring shows a barrier and an orange ring shows exposed armor.
@@ -915,6 +931,7 @@ and repair drops more frequent.
 | Specialized Capacitor | Rare | Adds one empty ability slot. Bulwark gets three extra barrier health points instead. |
 | On the House | Rare | Each copy makes one random upgrade free on the initial shelf at every Starbase. Up to three copies. |
 | Shared Fate | Contraband | After shields, a random wingman takes the entire hit and you gain 0.75 seconds of immunity. Evasive Maneuvers gives them a 50% chance to survive. Deployed Mecha-Man suits count. Golems and drones do not. |
+| The Snap | Contraband, Mecha-Man only | Hold Q for 1.5 seconds with three charges to dust half the enemies on the field. It destroys the suit you are wearing. One copy. |
 | Frenzy Module | Rare | A kill grants 15% fire rate for three seconds, up to three stacks. A second copy raises the bonus to 30% per stack. |
 | Taunting Megaphone | Contraband | Enemy fire above your ship drifts toward you. The closest eligible pilot wins if several carry one. One copy per pilot. |
 

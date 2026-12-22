@@ -570,6 +570,22 @@ export function hullDps(shipId, meta = {}) {
   return launches * shotsPerSortie * b.damage * b.shots * FIGHTER.dmg * FIGHTER.efficiency;
 }
 
+// --- The Snap ---------------------------------------------------------------
+// Mecha-Man's alone. It clears half a screen, so it costs everything he holds:
+// a full rack of charges and the suit he is standing in. Nothing it dusts pays
+// out, and it never finishes a boss.
+export const SNAP = {
+  hold: HUD_MECHANICS.snapHold,
+  tap: 0.25,          // let go sooner than this and Q is still Solar Salvo
+  charges: HUD_MECHANICS.snapCharges,
+  slow: HUD_MECHANICS.snapSlow,
+  share: 0.5,
+  bossCut: 0.15,      // of what a boss has left
+  shock: 1.5,         // long enough for a deployed suit to reach the wreck
+  bossShock: 0.5,
+  crewShock: 0.5,     // crewmates lose the stick, and cannot be hurt meanwhile
+};
+
 export const MAX_CHARGES = 3;
 
 export function abilityFor(shipId) {
@@ -664,6 +680,7 @@ export function baseStats(shipId, meta = {}) {
     buzzsaws: 0,
     evasive: false,
     sharedFate: false,
+    snap: false,
     maxCharges: MAX_CHARGES,
     arcBonus: 0,
     freeStock: 0,

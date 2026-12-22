@@ -11,7 +11,7 @@ import {
   baseStats, shipById, abilityFor, FIGHTER,
   squadRadius, squadSlot, squadRate, SQUAD, RAIL, railScale,
   ARC, arcPanelMax, arcPanelAt, arcReach, RIFT, riftExit, LOOM, SNARE, SHOT, shotRadius,
-  CHOIR, SHRINE, TOTEM, choirMax, golemCost, reviveCost, totemCost, LAST_LIGHT,
+  CHOIR, SHRINE, TOTEM, choirMax, golemCost, reviveCost, totemCost, LAST_LIGHT, SNAP,
 } from './ships.js';
 import { rollOffers, getUpgrade, CONTRABAND_REQUISITION, SPLIT_TAX } from './upgrades.js';
 import { BOSSES } from './bosses.js';
@@ -150,6 +150,7 @@ function tickStacks(unit, dt) {
   }
 }
 
+const HANDS_OFF = Object.freeze({ l: 0, r: 0, u: 0, d: 0, f: 0, dash: 0, ab: 0 });
 const RANKS_INVULN = 1.5;       // seconds of grace on Close Ranks
 const WING_DASH_GRACE = 0.55;   // seconds; the pilot's own dash window is ~0.23
 const SHARED_FATE_GRACE = 0.75;
@@ -372,6 +373,7 @@ export class Game {
       frenzyStacks: [], hymnStacks: [],
       choir: 0, stillT: 0, golems: [], requiemT: 0, requiemHeld: false,
       requiemUsed: false, requiemCompleted: false, choirChannel: 0,
+      snapHeld: false, snapT: 0, shockT: 0,
       ll: null, seraph: [],
       fx: { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 },
       score: 0, kills: 0, cores: this.coopetition ? 0 : this._coresSeed,
@@ -446,6 +448,7 @@ export class Game {
     p.choir = 0; p.stillT = 0; p.golems = []; p.idleT = 0;
     p.requiemT = 0; p.requiemHeld = false; p.requiemUsed = false;
     p.requiemCompleted = false; p.choirChannel = 0;
+    p.snapHeld = false; p.snapT = 0; p.shockT = 0;
     p.ll = null; p.seraph = []; p.lightHalfRespawn = false;
     p.fx = { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 };
     p.score = 0; p.kills = 0;
@@ -627,6 +630,7 @@ export class Game {
     const p = this.players.get(id);
     if (!p) return false;
     const ab = abilityFor(p.shipId);
+    if (ab?.id === 'salvo') return this.holdSnap(p, held);
     if (!ab || ab.id !== 'requiem') return held ? this.useAbility(id) : false;
 
     if (held) {
@@ -757,6 +761,7 @@ export class Game {
       restoreShipSystems(p);
       p.golems = []; p.seraph = []; p.stillT = 0; p.choirChannel = 0;
       p.requiemT = 0; p.requiemHeld = false;
+      p.snapHeld = false; p.snapT = 0; p.shockT = 0;
       p.fx = { [STATUS.JAM]: 0, [STATUS.SCRAMBLE]: 0, [STATUS.DRAG]: 0 };
       p.input = { l: 0, r: 0, u: 0, d: 0, f: 0, dash: 0, ab: 0 };
       if (p.ll) this.healPlayer(p, 0, true);
@@ -1905,6 +1910,8 @@ export class Game {
         if (p.snareT <= 0) this.emit('snareoff', { x: p.x, y: p.y, c: p.colorIdx });
       }
       this.stepBarrier(p, dt);
+      if (p.shockT > 0) p.shockT = Math.max(0, p.shockT - dt);
+      this.stepSnap(p, dt);
       for (const k of Object.keys(p.fx)) if (p.fx[k] > 0) p.fx[k] = Math.max(0, p.fx[k] - dt);
 
       if (!p.alive) {
@@ -1940,14 +1947,14 @@ export class Game {
         continue;
       }
 
-      const inp = p.input;
+      const inp = p.shockT > 0 ? HANDS_OFF : p.input;
       const flip = p.fx[STATUS.SCRAMBLE] > 0 ? -1 : 1;
       const drag = p.fx[STATUS.DRAG] > 0 ? 0.55 : 1;
       // A marksman plants to shoot. Holding the trigger costs the Lancer its
       // legs, and gives them straight back the moment it lets go — a dash is a
       // decision rather than a shot, so it stays at full speed.
       const braced = (p.stats.marksman && p.input.f && p.dashing <= 0) ? RAIL.fireSlow : 1;
-      const choirSlow = p.stats.reliquary && p.choirChannel ? CHOIR.channelSlow : 1;
+      const choirSlow = p.stats.reliquary && p.choirChannel ? CHOIR.channelSlow : p.snapT >= SNAP.tap ? SNAP.slow : 1;
       const engines = p.stats.lastLight
         ? (this.lightOnline(p, 'engineL') ? 1 : 0) + (this.lightOnline(p, 'engineR') ? 1 : 0) : 0;
       const lightSpeed = 1 + engines * LAST_LIGHT.engineSpeed;
@@ -2395,6 +2402,76 @@ export class Game {
 
   /** Whether an ability can do its job before any resource is spent. */
   /** Presses that cost no charge — see `useAbility`. */
+  // -- The Snap --------------------------------------------------------------
+  canSnap(p) {
+    return !!p.stats.snap && p.alive && !p.stats.noAbility && this.phase === PHASE.COMBAT &&
+      p.charges >= SNAP.charges && !(p.abT > 0);
+  }
+
+  /** Q on Mecha-Man. It stays a plain press until there is a snap to hold for. */
+  holdSnap(p, held) {
+    if (held) {
+      if (p.snapHeld) return false;
+      if (!this.canSnap(p)) return this.useAbility(p.id);
+      p.snapHeld = true; p.snapT = 0;
+      return false;
+    }
+    if (!p.snapHeld) return false;
+    const tap = p.snapT < SNAP.tap;
+    p.snapHeld = false; p.snapT = 0;
+    return tap ? this.useAbility(p.id) : false;     // let go late and nothing is spent
+  }
+
+  stepSnap(p, dt) {
+    if (!p.snapHeld) return;
+    if (!this.canSnap(p)) { p.snapHeld = false; p.snapT = 0; return; }
+    const was = p.snapT;
+    p.snapT += dt;
+    if (was < SNAP.tap && p.snapT >= SNAP.tap) this.emit('snapwarn', { x: p.x, y: p.y, c: p.colorIdx });
+    if (p.snapT >= SNAP.hold - 1e-9) this.snap(p);
+  }
+
+  /** Half of everything on the field, at random, and the suit that did it. */
+  snap(p) {
+    p.snapHeld = false; p.snapT = 0;
+    p.charges -= SNAP.charges;
+    const onField = this.enemies.filter(e => !e.decoy && !(e.state === 'entering' && e.t < 0) &&
+      e.x > 0 && e.x < WORLD_W && e.y > 0 && e.y < WORLD_H);
+    // Bosses only bleed. A captive's tank and a bounty are worth something to
+    // the crew alive, so chance does not get to throw them away.
+    const pool = onField.filter(e => !e.isBoss && !e.captive && !e.bounty);
+    const gone = [];
+    for (let n = Math.ceil(pool.length * SNAP.share); n > 0; n--) {
+      const i = Math.min(pool.length - 1, Math.floor(this.rng() * pool.length));
+      gone.push(...pool.splice(i, 1));
+    }
+    for (const e of gone) this.dustEnemy(e, p);
+    for (const e of this.enemies) {
+      if (e.decoy) continue;
+      if (e.isBoss && this.damageScale(e) > 0) e.hp = Math.max(1, e.hp * (1 - SNAP.bossCut));
+      e.stunT = Math.max(e.stunT || 0, e.isBoss ? SNAP.bossShock : SNAP.shock);
+    }
+    for (const q of this.players.values()) {
+      if (q === p || !q.alive) continue;
+      q.shockT = SNAP.crewShock;
+      q.invuln = Math.max(q.invuln, SNAP.crewShock * 60);
+    }
+    this.emit('snap', { x: p.x, y: p.y, c: p.colorIdx,
+      d: gone.map(e => [Math.round(e.x), Math.round(e.y), e.r, e.kind]) });
+    // The price skips every shield, layer of armor and wingman in the way.
+    p.hp = 0;
+    this.downPlayer(p);
+  }
+
+  /** Gone without a death: it counts as a kill, but drops and sets off nothing. */
+  dustEnemy(e, p) {
+    this.creditKill(e, p);
+    this.countKill(e);
+    this.unweave(e);
+    e.hp = 0;
+    this.dropEnemy(e);
+  }
+
   abilityFree(p, ab) {
     return ab.id === 'requiem' && this.shrines.some(sh => sh.owner === p.id);
   }
@@ -3421,6 +3498,11 @@ export class Game {
     if (beacon) this.addParadox(beacon, LAST_LIGHT.paradoxBeacon);
     this.ctr.hull += amount;
     this.emit('hurt', { x: p.x, y: p.y, c: p.colorIdx });
+    this.downPlayer(p);
+  }
+
+  /** Out of hull: wreck, rescue or respawn. */
+  downPlayer(p) {
     if (p.hp <= 0) {
       p.alive = false;
       p.frenzyStacks.length = p.hymnStacks.length = 0;
@@ -4037,6 +4119,35 @@ export class Game {
     }
   }
 
+  /** Score, the pilot's own tally, and Salvage Rights. */
+  creditKill(e, byPlayer) {
+    this.score += e.score;
+    if (!byPlayer) return;
+    byPlayer.score += e.score;
+    byPlayer.kills++;
+    if (byPlayer.meta?.m_salvage && byPlayer.kills % 100 === 0) {
+      this.pendingSalvage.push({ pilot: byPlayer.name, kills: byPlayer.kills });
+    }
+  }
+
+  /** What the crew's contracts are counting. */
+  countKill(e) {
+    this.ctr.kills++;
+    if (e.kind === ENEMY_KIND.SPLITTER) this.ctr.splitters++;
+    if (e.kind === ENEMY_KIND.WARDER || e.kind === ENEMY_KIND.CANTOR || e.kind === ENEMY_KIND.BASTION) {
+      this.ctr.priority++;
+    }
+  }
+
+  /** The web lets go of anything that dies, from both ends. */
+  unweave(e) {
+    if (e.web) {
+      for (const o of e.web) if (o?.web) o.web = o.web.filter(x => x !== e);
+      e.web.length = 0;
+    }
+    for (const p of this.players.values()) if (p.loomLast === e) p.loomLast = null;
+  }
+
   killEnemy(e, byPlayer, wing) {
     const source = wing || byPlayer;
     bumpMoxie(byPlayer, SQUAD.moxieKill);
@@ -4052,14 +4163,7 @@ export class Game {
       this.healPlayer(byPlayer, 1);
       this.emit('spawn', { x: byPlayer.x, y: byPlayer.y, c: byPlayer.colorIdx });
     }
-    this.score += e.score;
-    if (byPlayer) {
-      byPlayer.score += e.score;
-      byPlayer.kills++;
-      if (byPlayer.meta?.m_salvage && byPlayer.kills % 100 === 0) {
-        this.pendingSalvage.push({ pilot: byPlayer.name, kills: byPlayer.kills });
-      }
-    }
+    this.creditKill(e, byPlayer);
 
     if (e.bounty && e.bountyReward > 0) {
       const gained = this.awardCores(e.bountyReward, byPlayer, { crew: !byPlayer });
@@ -4070,18 +4174,8 @@ export class Game {
     if (e.decoy) { this.emit('decoypop', { x: e.x, y: e.y, r: e.r }); return; }
     if (e.markedBy != null) this.releaseRailShards(e);
 
-    this.ctr.kills++;
-    if (e.kind === ENEMY_KIND.SPLITTER) this.ctr.splitters++;
-    if (e.kind === ENEMY_KIND.WARDER || e.kind === ENEMY_KIND.CANTOR || e.kind === ENEMY_KIND.BASTION) {
-      this.ctr.priority++;
-    }
-
-    // the web lets go of anything that dies, from both ends
-    if (e.web) {
-      for (const o of e.web) if (o?.web) o.web = o.web.filter(x => x !== e);
-      e.web.length = 0;
-    }
-    for (const p of this.players.values()) if (p.loomLast === e) p.loomLast = null;
+    this.countKill(e);
+    this.unweave(e);
 
     this.emit('boom', { x: e.x, y: e.y, c: 9, big: e.isBoss ? 2 : 0, r: e.r });
     this.dropLoot(e, byPlayer);
@@ -4115,9 +4209,10 @@ export class Game {
       }
       // the guard dies with its master
       for (let i = this.enemies.length - 1; i >= 0; i--) {
-        if (this.enemies[i].guardOf === e.id) {
-          this.emit('boom', { x: this.enemies[i].x, y: this.enemies[i].y, c: 9, big: 0 });
-          this.dropEnemy(e);
+        const guard = this.enemies[i];
+        if (guard.guardOf === e.id) {
+          this.emit('boom', { x: guard.x, y: guard.y, c: 9, big: 0 });
+          this.dropEnemy(guard);
         }
       }
     }
@@ -4599,6 +4694,8 @@ export class Game {
         ...(p.stats.buzzsaws ? { saw: p.stats.buzzsaws, sa: +((this.formT * SAW_SPEED) % TAU).toFixed(3) } : {}),
         ...(p.stats.sharedFate && p.wing.length ? { fate: 1 } : {}),
         ch: p.charges, chMax: p.stats.maxCharges,
+        ...(p.stats.snap ? { snr: this.canSnap(p) ? 1 : 0, snp: +Math.min(1, p.snapT / SNAP.hold).toFixed(2) } : {}),
+        ...(p.shockT > 0 ? { sk: 1 } : {}),
         ab: abilityFor(p.shipId)?.id || '',
         na: p.stats.noAbility ? 1 : 0,
         sq: p.stats.squad ? 1 : 0,

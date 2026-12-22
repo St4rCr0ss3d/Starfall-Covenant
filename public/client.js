@@ -865,10 +865,12 @@ function predictLocal(s, dt) {
   }
 
   const spd = (me.sp || 300) * (me.cs ? HUD_MECHANICS.choirChannelSlow : 1) *
+    (me.snp * HUD_MECHANICS.snapHold >= 0.25 ? HUD_MECHANICS.snapSlow : 1) *
     (me.d && me.s !== 'lastlight' ? 3.1 * (me.ddm || 1) : 1);
   const inp = currentInput();
   let [ax, ay] = steerVector(inp, P.x, P.y, spd);
   state.steer = [ax, ay];
+  if (me.sk) ax = ay = 0;                 // in shock: nobody has the stick
   // the server holds a cursor pilot's heading for the length of a dash
   if (!me.d) P.dash = null;
   else if (inp.tx != null) [ax, ay] = P.dash ||= dashHeading(ax, ay, P.vx, P.vy);
@@ -2102,6 +2104,8 @@ function updateHud(s) {
   setText('#abName', totem ? 'HEALING TOTEM' : ab ? ab.name.toUpperCase() : 'ABILITY');
   setText('#abDesc', dead
     ? 'CORE STRIPPED — the reactor was gutted for rate of fire. No charge will ever fire again.'
+    : me?.snp > 0.17 ? 'Hold it. Let go now and nothing is spent.'
+    : me?.snr ? 'THE SNAP IS READY · hold Q for 1.5s. Half of them turn to dust, and so does your suit. Tap for Solar Salvo.'
     : me?.markT ? `${me.markT.toFixed(1)}s left · Shoot the gold targets for +50% damage. Kills spread the mark.`
     : totem ? `Tap Q for 20% Choir. Heals 1 hull every 4s nearby. ${HUD_MECHANICS.totemHp} HP, lasts 45s. Hold with full Choir to make a charge.`
       : (ab ? ab.desc : ''));

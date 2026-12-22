@@ -53,6 +53,13 @@ class MusicPlayer {
     if (this.vol === 0) next.pause();   // muted: don't burn cycles decoding
   }
 
+  /** Drop almost to nothing, then swell back. */
+  duck(secs = 3) {
+    if (!this.cur || this.vol === 0) return;
+    this.cur.volume = this.vol * 0.08;
+    this._fade(this.cur, this.vol, secs);
+  }
+
   stop(fade = 1.0) {
     this.curUrl = null;
     if (this.cur) this._fade(this.cur, 0, fade, el => { el.pause(); el.src = ''; });
@@ -199,7 +206,7 @@ const BOSS_TITLES = {
 // These are all rate-limited anyway, so they cannot run away with the mix.
 const PRIORITY = new Set(['dash', 'hurt', 'shieldhit', 'freeze', 'aegis', 'weave', 'ability',
   'field', 'sortie', 'fighterdown', 'arcbreak', 'starfall', 'rift',
-  'exhume', 'hulldrop', 'shrine', 'requiemcharge']);
+  'exhume', 'hulldrop', 'shrine', 'requiemcharge', 'snapwarn', 'snap']);
 
 // minimum milliseconds between repeats of the same sound
 const RATE_LIMIT = {
@@ -307,6 +314,16 @@ const SOUNDS = {
     s.tone({ f0: 210, f1: 150, type: 'square', dur: 0.09, gain: 0.05 * v });
   },
   // A full Choir collapsing inward and resolving as a fresh Requiem charge.
+  snapwarn: (s, v) => {      // a gauntlet drinking everything in the room
+    s.tone({ f0: 70, f1: 520, type: 'sawtooth', dur: 1.25, gain: 0.10 * v });
+    s.tone({ f0: 210, f1: 1560, type: 'sine', dur: 1.25, gain: 0.07 * v });
+  },
+  snap: (s, v) => {          // one dry click, then the floor drops out
+    s.noise({ dur: 0.05, gain: 0.55 * v, f0: 3800, f1: 1400, type: 'bandpass', q: 1.2 });
+    s.tone({ f0: 1500, f1: 260, type: 'square', dur: 0.05, gain: 0.16 * v });
+    s.tone({ f0: 88, f1: 26, type: 'sine', dur: 1.6, gain: 0.34 * v, delay: 0.09 });
+    s.noise({ dur: 1.1, gain: 0.12 * v, f0: 2600, f1: 300, type: 'bandpass', q: 0.5, delay: 0.25 });
+  },
   requiemcharge: (s, v) => {
     s.tone({ f0: 110, f1: 760, type: 'sawtooth', dur: 0.55, gain: 0.13 * v });
     s.tone({ f0: 330, f1: 1320, type: 'sine', dur: 0.48, gain: 0.10 * v, delay: 0.08 });
@@ -899,6 +916,8 @@ export class AudioDirector {
         case 'gift': this.play('gift', own ? 1 : 0.6); break;
         case 'ambush': this.play('ambush', 1); break;
         case 'bounty': this.play('medal', 1); break;
+        case 'snapwarn': this.play('snapwarn', own ? 1 : 0.7); break;
+        case 'snap': this.play('snap', 1); this.music.duck(); break;
         case 'supernova': this.play('boomBoss', 1); break;
         case 'ascend': this.play('ascend', 1); break;
         case 'pincer': this.play('pincer', 0.7); break;

@@ -55,6 +55,9 @@ export const HUD_MECHANICS = Object.freeze({
   sawOrbit: 68,
   sawRadius: 11,
   lastLightBeaconRadius: 260,
+  snapHold: 1.5,
+  snapCharges: 3,
+  snapSlow: 0.4,
 });
 
 // How a pilot steers, whatever is in their hands. The server flies the ship

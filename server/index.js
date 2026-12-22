@@ -654,6 +654,7 @@ function joinRoom(client, room) {
     p = seat.p;
     p.id = client.id;
     if (p.mecha) p.mecha.hold = null;
+    p.snapHeld = false; p.snapT = 0;
     p.input = { l: 0, r: 0, u: 0, d: 0, f: 0, dash: 0 };
     // their old colour may have been handed out while they were away
     if (roomPlayers(room).some(q => q.colorIdx === p.colorIdx)) {

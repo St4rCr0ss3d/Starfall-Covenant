@@ -413,6 +413,19 @@ export class Renderer {
     }
   }
 
+  /** A hull coming apart: its colour first, then ash, all of it on the wind. */
+  dust(x, y, r, color) {
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * r;
+      const life = 0.7 + Math.random() * 1.1;
+      this.particles.push({
+        x: x + Math.cos(a) * d, y: y + Math.sin(a) * d,
+        vx: 40 + Math.random() * 90, vy: -20 - Math.random() * 60,
+        life, max: life, c: i % 3 ? '#a08f7c' : color, r: 1.2 + Math.random() * 2.2,
+      });
+    }
+  }
+
   handleEvents(evs) {
     for (const e of evs) {
       const c = e.c != null && e.c < 4 ? COLORS[e.c] : '#ff9f43';
@@ -507,6 +520,12 @@ export class Renderer {
         case 'bounty':
           this.ring(e.x, e.y, '#ffd23d', 180, 0.8);
           this.burst(e.x, e.y, '#ffd23d', 32, 280, 0.9, 3);
+          break;
+        case 'snapwarn': this.ring(e.x, e.y, '#ffd23d', 120, 0.5); break;
+        case 'snap':
+          this.flash = 2.2; this.shake = 26; this.shockT = 1.5;
+          this.ring(e.x, e.y, '#fff4b0', 900, 0.9);
+          for (const [x, y, r, k] of e.d || []) this.dust(x, y, r, ENEMY_COLOR[k] || '#ff5a5a');
           break;
         case 'supernova':
           this.flash = 2.5; this.shake = 55; this.alarm = 5;
@@ -929,6 +948,7 @@ export class Renderer {
     this.t += dt;
     this.shake *= 0.88;
     this.flash *= 0.9;
+    if (this.shockT > 0) this.shockT -= dt;
 
     this.glowLeft = this.q.glowBudget;
 
@@ -977,6 +997,7 @@ export class Renderer {
     this.drawArcs(dt);
     this.drawWarns(dt);
     this.drawAnomalyField(s, localId);
+    this.drawSnapWarning(s);
     this.frame(ctx);
     this.drawHUD(s, localId, dt);
 
@@ -990,6 +1011,26 @@ export class Renderer {
     ctx.strokeStyle = 'rgba(61,245,255,.16)';
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, WORLD_W - 2, WORLD_H - 2);
+  }
+
+  /** The whole crew sees it coming, and who is doing it. */
+  drawSnapWarning(s) {
+    const p = s.ps.find(q => q.a && q.snp > 0.17);
+    if (!p) return;
+    const ctx = this.ctx, k = p.snp;
+    ctx.save();
+    ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 4;
+    ctx.shadowColor = '#ffd23d'; ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 34, -Math.PI / 2, -Math.PI / 2 + TAU * k); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1.5; ctx.globalAlpha = 0.5;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 34 + (1 - k) * 90, 0, TAU); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'center';
+    ctx.font = '800 20px Orbitron, sans-serif';
+    ctx.fillStyle = '#ffd23d';
+    ctx.fillText('MECHA-MAN IS ABOUT TO SNAP', WORLD_W / 2, WORLD_H * 0.56);
+    ctx.restore();
   }
 
   /** World-space anomaly treatment, deliberately painted beneath the HUD. */
@@ -1621,8 +1662,9 @@ export class Renderer {
     for (const e of list) {
       if (e.b) { this.drawBoss(e); continue; }
       const col = e.f ? '#ffffff' : ENEMY_COLOR[e.k] || '#ff5a5a';
+      const shiver = e.sn && this.shockT > 0 && !this.calm ? Math.sin(this.t * 70 + e.i) * 1.8 : 0;
       ctx.save();
-      ctx.translate(e.x, e.y);
+      ctx.translate(e.x + shiver, e.y);
       ctx.rotate(e.st && e.k !== 13 ? Math.PI : 0);
       ctx.shadowBlur = 14; ctx.shadowColor = col;
       ctx.strokeStyle = col; ctx.lineWidth = 2.4;
@@ -2639,7 +2681,7 @@ export class Renderer {
         }
         const has = me.ch > 0 && (!me.suits || me.suits.flying > 0);
         ctx.fillStyle = has || me.markT ? '#ffd23d' : '#44586e';
-        const status = me.markT ? `${me.markT.toFixed(1)}s` : '[Q]';
+        const status = me.markT ? `${me.markT.toFixed(1)}s` : me.snr ? '[Q] · HOLD TO SNAP' : '[Q]';
         ctx.fillText(`${ABILITY_LABEL[me.ab] || 'ABILITY'} ${status}`, 20, WORLD_H - 38);
         for (let i = 0; i < (me.chMax ?? 3); i++) {
           const cx = 24 + i * 16, cy = WORLD_H - 54;

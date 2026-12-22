@@ -5,6 +5,7 @@
 //   apply(p, g)  mutates the player's stat block (and occasionally the run)
 //   team         affects the whole crew, not just the drafter
 //   risk         real upside, real downside — drives the RISK badge
+//   ship         only that hull is ever offered it
 //   requires     { upgradeId: count } — hidden until the pilot has that many.
 //                Used to put the run-defining pieces at the end of a build
 //                path rather than behind a lucky first-sector roll.
@@ -177,6 +178,10 @@ export const UPGRADES = [
     requires: { wingdmg: 1 }, strictRequires: true,
     desc: 'A random wingman takes each hull hit for you, granting 0.75s of immunity. Evasive Maneuvers can save them.',
     apply: p => { p.stats.sharedFate = true; }, max: 1 },
+  { id: 'snap', name: 'The Snap', rarity: 'contraband', ship: 'mecha', risk: true,
+    desc: 'Hold Q for 1.5s with 3 charges. Half the enemies turn to dust, bosses lose 15% of their health and ' +
+      'the rest freeze in shock. It burns out the suit you are wearing.',
+    apply: p => { p.stats.snap = true; }, max: 1 },
   { id: 'locksight', name: 'Locksight Array', rarity: 'contraband', risk: true,
     requires: { homing: 2 },
     desc: 'Bullets hunt relentlessly — but your hull is fixed at 1. The Last Light instead loses all core plating and permanently disables one subsystem',
@@ -266,7 +271,9 @@ export function meetsRequirements(u, player) {
  */
 export function rollOffers(player, n = 3, rng = Math.random,
   { rarity, commonOnly = false, contraband = 0, players = [player], exclude } = {}) {
-  const capOk = (u, p) => !exclude?.has(u.id) &&
+  // A hull's own refits, and never one whose ability has been ripped out.
+  const fits = (u, p) => !u.ship || (p.shipId === u.ship && !p.stats?.noAbility);
+  const capOk = (u, p) => !exclude?.has(u.id) && fits(u, p) &&
     (!u.max || ((p.upgradeCounts || {})[u.id] || 0) < u.max);
   const available = UPGRADES.filter(u =>
     (!commonOnly || u.rarity === 'common') &&
