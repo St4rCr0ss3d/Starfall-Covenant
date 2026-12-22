@@ -216,8 +216,8 @@ export const UPGRADES = [
     desc: 'Fly untouched and you wind up to +75% speed and -50% dodge cooldown over 20s — one hit and it all goes',
     apply: p => { p.stats.ramp = 1; }, max: 1 },
   { id: 'gutted', name: 'Gutted Reactor', rarity: 'contraband', risk: true,
-    desc: 'Triple fire rate — but the ability core is ripped out and never fires again',
-    apply: p => { p.stats.fireRate *= 3; p.stats.noAbility = true; }, max: 1 },
+    desc: 'Double fire rate — but the ability core is ripped out and never fires again',
+    apply: p => { p.stats.fireRate *= 2; p.stats.noAbility = true; }, max: 1 },
 ];
 
 /**

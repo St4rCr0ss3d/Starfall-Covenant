@@ -975,7 +975,7 @@ in any draft:
 - **Reaper's Due** — a one-in-twenty chance that a kill mends a hull point.
 - **Redshift Coils** *(needs Vector Thrusters)* — fly untouched and you wind up over twenty
   seconds to +75% speed and −50% dodge cooldown. One hit and the whole thing is gone.
-- **Gutted Reactor** — triple fire rate, and your ship's ability core is ripped out for good. The
+- **Gutted Reactor** — double fire rate, and your ship's ability core is ripped out for good. The
   HUD strikes the ability panel through and marks the charges dead, because they will never fire
   again.
 

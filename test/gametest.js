@@ -4505,7 +4505,7 @@ function rollOffersHas(player, risky) {
     p.charges = 3;
     ok('a pilot can use their ability to begin with', g.useAbility(1) === true);
     g.applyUpgrade(p, getUpgrade('gutted'));
-    ok('the Gutted Reactor triples fire rate', Math.abs(p.stats.fireRate - rate * 3) < 1e-9);
+    ok('the Gutted Reactor doubles fire rate', Math.abs(p.stats.fireRate - rate * 2) < 1e-9);
     p.abT = 0;
     ok('and the ability never fires again', g.useAbility(1) === false);
     ok('even with charges still loaded', p.charges > 0);

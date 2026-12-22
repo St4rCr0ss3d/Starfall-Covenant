@@ -2888,12 +2888,14 @@
     },
     "11fbef37-e61b-4dde-9840-60315e43e0c5": {
       "name": "SUperior IronMan",
-      "medals": 5,
+      "medals": 11,
       "unlocked": [
-        "m_life"
+        "m_life",
+        "m_hp"
       ],
       "equipped": [
-        "m_life"
+        "m_life",
+        "m_hp"
       ],
       "ships": [
         "scout",
@@ -2901,12 +2903,16 @@
         "mecha",
         "lancer"
       ],
-      "best": 19,
-      "runs": 6,
+      "best": 26,
+      "runs": 8,
       "achievements": [
         "warden",
         "mecha_unlocked",
-        "preator"
+        "preator",
+        "smuggler",
+        "vizier",
+        "generous",
+        "emperor"
       ]
     },
     "f1662506-a488-4c82-a3cc-7f0613a3ec77": {
