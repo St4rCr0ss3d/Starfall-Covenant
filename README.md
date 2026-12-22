@@ -882,18 +882,18 @@ see the same options. The first valid selection wins. After 25 seconds the game 
 at random. Multiple pending choices appear in order. Retries preserve sabotage and
 never grant extra choices for a repeat visit.
 
-Choose a crew penalty or a pilot curse. Each Grunt Ambush, Sorcerer Ambush or
-Minefield adds the following threats every sector, including bosses.
+Choose a crew penalty or a pilot curse. Each attack adds the listed number of
+enemies or mines every sector, including boss fights.
 
-| Sectors | Grunts | Sorcerers | Mines |
-| --- | ---: | ---: | ---: |
-| 1–5 | 2 | 1 | 3 |
-| 6–10 | 4 | 2 | 6 |
-| 11–15 | 6 | 3 | 8 |
-| 16–20 | 8 | 4 | 10 |
-| 21–26 | 10 | 5 | 12 |
+| Sectors | Grunts | Sorcerers | Mines | Praetorians (Royal Guard) |
+| --- | ---: | ---: | ---: | ---: |
+| 1–5 | 2 | 1 | 3 | 1 |
+| 6–10 | 4 | 2 | 6 | 1 |
+| 11–15 | 6 | 3 | 8 | 2 |
+| 16–20 | 8 | 4 | 10 | 2 |
+| 21–26 | 10 | 5 | 12 | 3 |
 
-**Royal Guard** adds one Praetorian per sector. **Harder Enemies**
+**Royal Guard** patrols are separate from the Praetor’s own guards. **Harder Enemies**
 increases promotions and ordinary hull by 15%. Other picks add 10% boss hull, give
 quiet eligible sectors a 15% Supernova or Blackout chance, replace Splitter offspring
 with Grunts, or reduce retry lives from three to two. The retry penalty and Splitter

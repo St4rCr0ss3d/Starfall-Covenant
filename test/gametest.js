@@ -8041,13 +8041,22 @@ for (const c of CONTRACTS.filter(c => c.curse)) {
   }
   ok('natural Sorcerers only appear in sectors 21–24, capped at two, and Repeaters start at 12',
     !invalid && repeaters > 0 && [...casterSectors].join() === '21,22,23,24');
-  g.effects = { grunts: 1, sorcerer: 1, mines: 1 };
-  for (const [start, end, size, mines] of [[1,5,1,3], [6,10,2,6], [11,15,3,8], [16,20,4,10], [21,26,5,12]]) {
+  g.effects = { grunts: 1, sorcerer: 1, mines: 1, praetorian: 1 };
+  for (const [start, end, size, mines, patrols] of [
+    [1, 5, 1, 3, 1], [6, 10, 2, 6, 1], [11, 15, 3, 8, 2],
+    [16, 20, 4, 10, 2], [21, 26, 5, 12, 3],
+  ]) {
     let matches = true;
     for (let n = start; n <= end; n++) {
       g.level = n - 1;
       g.beginLevel();
       const raids = g.spawnQueue.filter(q => q.sabotage);
+      ok(`Royal Guard adds ${patrols} patrols in sector ${n} within the enemy cap`,
+        g.enemies.filter(e => e.praetorian && !e.guardOf).length === patrols && g.enemies.length <= g.enemyCap);
+      if (n === 15 || n === 20) {
+        ok(`Royal Guard leaves the Praetor's own guards unchanged in sector ${n}`,
+          g.guardsOf(g.bossRef).length === (n === 15 ? 2 : 4));
+      }
       ok(`Minefield adds ${mines} mines in sector ${n}`,
         g.ebullets.filter(b => b.k === BULLET_KIND.MINE).length === mines);
       matches &&= raids.filter(q => q.kind === ENEMY_KIND.GRUNT).length === 2 * size &&
@@ -8055,9 +8064,11 @@ for (const c of CONTRACTS.filter(c => c.curse)) {
     }
     ok(`race ambushes send ${size} Sorcerers and ${2 * size} Grunts throughout sectors ${start}–${end}`, matches);
   }
-  g.effects = { mines: 2 };
+  g.effects = { mines: 2, praetorian: 2 };
   g.level = 25;
   g.beginLevel();
+  ok('two Royal Guards add six distinct patrol lanes in the Emperor fight',
+    new Set(g.enemies.filter(e => e.praetorian && !e.guardOf).map(e => e.sx)).size === 6);
   ok('two Minefields stack to 24 mines in the Emperor fight',
     g.ebullets.filter(b => b.k === BULLET_KIND.MINE).length === 24);
   const rolls = [.6, .6, .01];

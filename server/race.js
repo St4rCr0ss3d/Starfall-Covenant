@@ -22,7 +22,7 @@ export function raceTeams(roster) {
 
 export const SABOTAGE = [
   ['grunts', 'Grunt ambush', 'Two Grunts flank the crew every sector, including bosses. Add two every five sectors, up to ten per ambush.'],
-  ['praetorian', 'Royal guard', 'Add a Praetorian patrol every sector.'],
+  ['praetorian', 'Royal Guard', 'Add 1 Praetorian per sector, 2 from sector 11 and 3 from sector 21. Includes bosses.'],
   ['harder', 'Harder enemies', 'Increase enemy promotions and give ordinary enemies 15% more hull.'],
   ['supernovas', 'Increased supernovas', 'Add a 15% Supernova chance in eligible quiet sectors.'],
   ['blackouts', 'Increased blackouts', 'Add a 15% Blackout chance in eligible quiet sectors.'],

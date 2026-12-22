@@ -873,7 +873,7 @@ export class Game {
       ? (this.rng() < .25 ? 2 : 1) : 0;
     const extra = Math.min(Math.max(0, 2 - ambushes * packSize), rare);
     const raiding = this.isBossLevel(n) || this.ambush || !!this.anomaly;
-    const patrols = fx.praetorian || 0;
+    const patrols = [1, 1, 2, 2, 3][packSize - 1] * (fx.praetorian || 0);
     this.spawnWave(n, hpMult, spMult, modifier, patrols, raiding ? 0 : extra);
     if (patrols) {
       for (let i = 0; i < patrols; i++) this.spawnPatrolPraetorian(hpMult, spMult);
