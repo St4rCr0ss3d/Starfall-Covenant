@@ -28,7 +28,7 @@ export const SABOTAGE = [
   ['blackouts', 'Increased blackouts', 'Add a 15% Blackout chance in eligible quiet sectors.'],
   ['splitters', 'Reinforced Splitters', 'Splitters release two Grunts instead of weak Minions.'],
   ['sorcerer', 'Sorcerer ambush', 'Every sector, including bosses. One Sorcerer per five sectors, up to five per ambush.'],
-  ['mines', 'Minefield', 'Three mines drift in every sector.'],
+  ['mines', 'Minefield', 'Mines drift in every sector, including bosses. Start with 3 and increase to 6, 8, 10 and 12 every five sectors.'],
   ['retry', 'Short reserves', 'The rival crew gets one fewer life on retries. Once per race.'],
   ['boss', 'Imperial armor', 'Bosses gain 10% more hull.'],
 ].map(([id, name, desc]) => ({ id, name, desc }));

@@ -703,6 +703,18 @@ console.log('\nSTARFALL COVENANT — simulation tests\n');
       ARCHETYPES[ENEMY_KIND.MINE_LAYER].fire < 0.5);
   }
 
+  for (const anchored of [false, true]) {
+    const g = makeGame(1);
+    g.startRun();
+    const p = g.players.get(1), hp = p.hp;
+    p.invuln = p.ghost = p.shield = 0;
+    g.spawnEnemyBullet(p.x, p.y, 0, anchored ? 0 : 120, BULLET_KIND.MINE, { anchored, fuse: 8 });
+    g.collide();
+    g.collide();
+    ok((anchored ? 'anchored' : 'drifting') + ' mine detonates once on contact for two damage without a radial burst',
+      p.hp === hp - 2 && g.ebullets.length === 0 && g.events.filter(e => e.t === 'minepop').length === 1);
+  }
+
   {
     const gg = makeGame(1);
     gg.startRun();
@@ -1840,16 +1852,16 @@ function rollOffersHas(player, risky) {
     const mode = coopetition ? 'Coopetition' : 'Standard';
     crew[1].meta = loadoutFlags(['m_bonus', 'm_risk']);
     g.startRun();
-    ok(mode + ' Signing Bonus pays each pilot exactly 300 starting cores',
-      crew.every(p => p.cores === 300) && g.ctr.cores === 0);
+    ok(mode + ' Signing Bonus pays each pilot exactly 500 starting cores',
+      crew.every(p => p.cores === 500) && g.ctr.cores === 0);
     crew[0].meta = loadoutFlags(['m_bonus', 'm_start']);
     g.startRun();
-    ok(mode + ' two Signing Bonuses give all three pilots 600 cores before the opening draft',
-      g.phase === PHASE.DRAFT && crew.every(p => p.cores === 600));
+    ok(mode + ' two Signing Bonuses give all three pilots 1000 cores before the opening draft',
+      g.phase === PHASE.DRAFT && crew.every(p => p.cores === 1000));
     crew[2].meta = loadoutFlags(['m_bonus']);
     g.startRun();
-    ok(mode + ' three Signing Bonuses give each pilot 900 starting cores',
-      crew.every(p => p.cores === 900) && g.ctr.cores === 0);
+    ok(mode + ' three Signing Bonuses give each pilot 1500 starting cores',
+      crew.every(p => p.cores === 1500) && g.ctr.cores === 0);
     for (const p of crew) p.meta = {};
     g.startRun();
     ok(mode + ' Signing Bonus clears when unequipped', g.totalCores() === 0);
@@ -8015,19 +8027,39 @@ for (const c of CONTRACTS.filter(c => c.curse)) {
 }
 {
   const g = jumpTo(makeGame(1), 1);
-  let casters = 0, repeaters = 0, invalid = false;
+  const casterSectors = new Set();
+  let repeaters = 0, invalid = false;
   for (let n = 1; n <= 26; n++) for (let i = 0; i < 24; i++) {
     g.level = n - 1;
     g.beginLevel();
     const wave = [...g.enemies, ...g.spawnQueue];
     const count = wave.filter(e => e.kind === ENEMY_KIND.SORCERER).length;
     const doubles = wave.filter(e => e.kind === ENEMY_KIND.REPEATER).length;
-    if ((n < 20 && count) || count > 2 || (n < 12 && doubles) || g.enemies.length > g.enemyCap) invalid = true;
-    if (count) casters++;
+    if (count > 2 || (n < 12 && doubles) || g.enemies.length > g.enemyCap) invalid = true;
+    if (count) casterSectors.add(n);
     if (doubles && n === 12) repeaters++;
   }
-  ok('rare Sorcerers start at 20, capped at two, and Repeaters start at 12',
-    !invalid && repeaters > 0 && casters > 0 && casters < 84);
+  ok('natural Sorcerers only appear in sectors 21–24, capped at two, and Repeaters start at 12',
+    !invalid && repeaters > 0 && [...casterSectors].join() === '21,22,23,24');
+  g.effects = { grunts: 1, sorcerer: 1, mines: 1 };
+  for (const [start, end, size, mines] of [[1,5,1,3], [6,10,2,6], [11,15,3,8], [16,20,4,10], [21,26,5,12]]) {
+    let matches = true;
+    for (let n = start; n <= end; n++) {
+      g.level = n - 1;
+      g.beginLevel();
+      const raids = g.spawnQueue.filter(q => q.sabotage);
+      ok(`Minefield adds ${mines} mines in sector ${n}`,
+        g.ebullets.filter(b => b.k === BULLET_KIND.MINE).length === mines);
+      matches &&= raids.filter(q => q.kind === ENEMY_KIND.GRUNT).length === 2 * size &&
+        raids.filter(q => q.kind === ENEMY_KIND.SORCERER).length === size;
+    }
+    ok(`race ambushes send ${size} Sorcerers and ${2 * size} Grunts throughout sectors ${start}–${end}`, matches);
+  }
+  g.effects = { mines: 2 };
+  g.level = 25;
+  g.beginLevel();
+  ok('two Minefields stack to 24 mines in the Emperor fight',
+    g.ebullets.filter(b => b.k === BULLET_KIND.MINE).length === 24);
   const rolls = [.6, .6, .01];
   g.rng = () => rolls.shift();
   ok('ambush Shooters can first become Repeaters in sector 12',

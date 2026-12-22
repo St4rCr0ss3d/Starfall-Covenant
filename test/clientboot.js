@@ -436,7 +436,7 @@ for (const [id, w, h] of [['#mapCanvas', 190, 340], ['#radarCanvas', 190, 160],
   const options = el('#sabotageChoices');
   options.querySelectorAll = () => [button];
   recv({ t: 'sabotage', sector: 5, choices: [
-    { id: 'mines', name: 'Minefield', desc: 'Three mines' },
+    { id: 'mines', name: 'Minefield', desc: '3 to 12 mines depending on the sector' },
     { id: 'tax', name: 'Sales Tax', desc: 'Pay 10% more', rarity: 'curse' },
   ] });
   ok('sabotage opens on crew-wide effects', el('#screen-sabotage').classList.contains('active') &&

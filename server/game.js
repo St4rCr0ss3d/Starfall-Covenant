@@ -891,7 +891,7 @@ export class Game {
     const arrival = this.isBossLevel(n) ? 6 : 2;
     for (let i = 0; i < ambushes; i++) pack(ENEMY_KIND.SORCERER, packSize, arrival + i * 4);
     if (raiding) for (let i = 0; i < extra; i++) pack(ENEMY_KIND.SORCERER, 1, arrival + i * 4);
-    const mines = 3 * (fx.mines || 0);
+    const mines = [3, 6, 8, 10, 12][packSize - 1] * (fx.mines || 0);
     for (let i = 0; i < mines; i++) {
       this.spawnEnemyBullet(WORLD_W * (i + 1) / (mines + 1), 38,
         Math.PI / 2, 120, BULLET_KIND.MINE, { fuse: 10 + i % 3 });
@@ -4631,7 +4631,9 @@ export class Game {
         else if (b.k === BULLET_KIND.HEX) {
           if (p.invuln <= 0) { this.applyStatus(p, b.status || STATUS.JAM); consumed = true; }
         } else if (p.invuln <= 0) {
-          this.hurtPlayer(p, b.k === BULLET_KIND.HEAVY ? 2 : 1);
+          const mine = b.k === BULLET_KIND.MINE;
+          if (mine) this.emit('minepop', { x: b.x, y: b.y });
+          this.hurtPlayer(p, mine || b.k === BULLET_KIND.HEAVY ? 2 : 1);
           consumed = true;
         }
         break;

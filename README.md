@@ -171,8 +171,8 @@ Beyond the grunts, weavers, shooters, tanks and elites:
   They carry no guns and attack by ramming. Sidestep their dives to keep firing at the back row.
 - **Mine Layers** join the back row from sector 18. They can maintain at most two mines at once.
   A mine guides toward a pilot, loses acceleration as it closes, and brakes harder with age
-  until it locks in place nearby. It lingers as an obstacle before bursting into a ten-round
-  radial pattern; the Viziers use the same guidance with a shorter fuse.
+  until it locks in place nearby. Touching a mine detonates it for 2 damage. If its fuse
+  expires first, it fires ten rounds in a circle. Vizier mines have a shorter fuse.
 - **Sorcerers** have 12 base HP. In sectors 21–24 a 28% roll adds one, with a one-in-four
   chance of a second. Their paired violet orbs travel 23% faster than standard enemy
   rounds and jam weapons for 1.5 seconds on contact.
@@ -882,9 +882,18 @@ see the same options. The first valid selection wins. After 25 seconds the game 
 at random. Multiple pending choices appear in order. Retries preserve sabotage and
 never grant extra choices for a repeat visit.
 
-Choose a crew penalty or a pilot curse. Crew penalties can add a Grunt ambush
-(2, 4, 6, 8 or 10 Grunts in the same sector brackets as Sorcerers),
-one Praetorian, one Sorcerer ambush or three mines each sector. **Harder Enemies**
+Choose a crew penalty or a pilot curse. Each Grunt Ambush, Sorcerer Ambush or
+Minefield adds the following threats every sector, including bosses.
+
+| Sectors | Grunts | Sorcerers | Mines |
+| --- | ---: | ---: | ---: |
+| 1–5 | 2 | 1 | 3 |
+| 6–10 | 4 | 2 | 6 |
+| 11–15 | 6 | 3 | 8 |
+| 16–20 | 8 | 4 | 10 |
+| 21–26 | 10 | 5 | 12 |
+
+**Royal Guard** adds one Praetorian per sector. **Harder Enemies**
 increases promotions and ordinary hull by 15%. Other picks add 10% boss hull, give
 quiet eligible sectors a 15% Supernova or Blackout chance, replace Splitter offspring
 with Grunts, or reduce retry lives from three to two. The retry penalty and Splitter
@@ -934,7 +943,7 @@ before each launch.
 
 | Unlock | Effect |
 | --- | --- |
-| Signing Bonus | Costs 1 medal. Each pilot who equips it adds 300 starting cores to every pilot’s wallet. |
+| Signing Bonus | Costs 1 medal. Each pilot who equips it adds 500 starting cores to every pilot’s wallet. |
 | Reserve Bay | +1 starting crew life |
 | Munitions Contract | +25% damage and +15% bullet size |
 | Reinforced Frames | +2 starting hull |
