@@ -23,7 +23,7 @@ import {
   investCost, INVEST_MIN, INVEST_MAX, chargeBlocked, chargePrice, upgradePrice,
 } from './starbase.js';
 import { getContract, rollContracts, publicView } from './contracts.js';
-import { ENEMY_FLAGS as EF, HUD_MECHANICS } from '../public/protocol.js';
+import { ENEMY_FLAGS as EF, HUD_MECHANICS, steerVector, dashHeading } from '../public/protocol.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -292,6 +292,16 @@ export class Game {
   id() { return this.nextId++; }
   emit(type, data) { this.events.push({ t: type, ...data }); }
   get enemyCap() { return this.diff.maxRows * MAX_COLS; }
+
+  /**
+   * Take an enemy off the field. By identity, never by loop index: one hit can
+   * bleed through a Weaver's web and remove others first, which shifts every
+   * index after them.
+   */
+  dropEnemy(e) {
+    const i = this.enemies.indexOf(e);
+    if (i >= 0) this.enemies.splice(i, 1);
+  }
 
   addEnemy(e) {
     if (this.enemies.length >= this.enemyCap) return null;
@@ -1859,13 +1869,14 @@ export class Game {
     const prow = Math.max(5, (wing ? wing.r : this.hitRadius(p)) * 0.65);
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
+      if (!e) continue;          // chain kills shorten the list mid-loop
       if (hit.has(e.id) || (e.state === 'entering' && e.t < 0)) continue;
       const reach = prow + e.r;
       if (segmentDist2(ax, ay, bx, by, e.x, e.y) > reach * reach) continue;
       hit.add(e.id);
       if (this.hurtEnemy(e, unit.stats.dashDamage, p, unit, wing)) {
         this.killEnemy(e, p, wing);
-        this.enemies.splice(i, 1);
+        this.dropEnemy(e);
       }
     }
   }
@@ -1931,9 +1942,6 @@ export class Game {
 
       const inp = p.input;
       const flip = p.fx[STATUS.SCRAMBLE] > 0 ? -1 : 1;
-      const ax = ((inp.r ? 1 : 0) - (inp.l ? 1 : 0)) * flip;
-      const ay = ((inp.d ? 1 : 0) - (inp.u ? 1 : 0)) * flip;
-      const len = Math.hypot(ax, ay) || 1;
       const drag = p.fx[STATUS.DRAG] > 0 ? 0.55 : 1;
       // A marksman plants to shoot. Holding the trigger costs the Lancer its
       // legs, and gives them straight back the moment it lets go — a dash is a
@@ -1946,14 +1954,25 @@ export class Game {
       const lightDashDist = 1 + engines * LAST_LIGHT.engineDashDist;
       const spd = this.moveSpeed(p) * lightSpeed * (1 + RAMP_SPEED * this.rampK(p))
         * drag * braced * choirSlow * (p.dashing > 0 ? 3.1 * p.stats.dashDist * lightDashDist : 1);
+      const bounds = this.lightBounds(p);
+      // Keys, a stick and a cursor all arrive here as one steering vector, so
+      // no way of flying is ever faster than another.
+      const cursor = inp.tx != null;
+      let [ax, ay] = steerVector(cursor ? { ...inp,
+        tx: clamp(inp.tx, bounds.x, WORLD_W - bounds.x),
+        ty: clamp(inp.ty, PLAYER_BAND_TOP + bounds.up, WORLD_H - bounds.down) } : inp, p.x, p.y, spd);
+      // A dash carries past a cursor instead of turning round on top of it.
+      if (p.dashing > 0 && p.dashDir) [ax, ay] = p.dashDir;
+      else { ax *= flip; ay *= flip; }
       const accel = p.dashing > 0 ? 1 : 14 * dt;
-      p.vx += ((ax / len) * spd - p.vx) * Math.min(1, accel);
-      p.vy += ((ay / len) * spd - p.vy) * Math.min(1, accel);
+      p.vx += (ax * spd - p.vx) * Math.min(1, accel);
+      p.vy += (ay * spd - p.vy) * Math.min(1, accel);
+
+      const steering = inp.l || inp.r || inp.u || inp.d || ax || ay;
 
       if (frozen) { p.vx *= 0.85; p.vy *= 0.85; }
       const wasDashing = p.dashing > 0;
       const oldX = p.x, oldY = p.y;
-      const bounds = this.lightBounds(p);
       p.x = clamp(p.x + p.vx * dt, bounds.x, WORLD_W - bounds.x);
       p.y = clamp(p.y + p.vy * dt, PLAYER_BAND_TOP + bounds.up, WORLD_H - bounds.down);
       if (wasDashing) this.ramPath(p, oldX, oldY, p.x, p.y, p.ramHits);
@@ -1989,6 +2008,7 @@ export class Game {
         } else {
           p.ramHits = new Set();
           p.dashing = 0.18;
+          p.dashDir = cursor ? dashHeading(ax, ay, p.vx, p.vy) : null;
           p.invuln = Math.max(p.invuln, p.stats.dashIframes);
           for (const w of p.wing) w.invuln = Math.max(w.invuln, WING_DASH_GRACE);
           for (const gm of p.golems) gm.invuln = Math.max(gm.invuln || 0, WING_DASH_GRACE);
@@ -2000,7 +2020,7 @@ export class Game {
 
       // Shields only knit back together when you stop flying — hold station
       // for a few seconds, or dock at a Starbase.
-      const holding = Math.hypot(p.vx, p.vy) < 26 && !inp.l && !inp.r && !inp.u && !inp.d;
+      const holding = Math.hypot(p.vx, p.vy) < 26 && !steering;
       if (p.stats.shieldMax > 0 && p.shield < p.stats.shieldMax && holding && !frozen) {
         p.shieldT += dt;
         if (p.shieldT >= SHIELD_REGEN_HOLD) {
@@ -2012,7 +2032,7 @@ export class Game {
 
       // Muster Beacon: hold station and an escort finds you
       if (p.stats.idleWing && hiredCount(p) < MAX_WINGMEN && !frozen) {
-        const still = Math.hypot(p.vx, p.vy) < 24 && !inp.l && !inp.r && !inp.u && !inp.d;
+        const still = Math.hypot(p.vx, p.vy) < 24 && !steering;
         p.idleT = still ? (p.idleT || 0) + dt : 0;
         if (p.idleT >= 5) { p.idleT = 0; this.addWingman(p, { free: true }); }
       } else p.idleT = 0;
@@ -2099,8 +2119,7 @@ export class Game {
         hits.set(key, this.formT + SAW_HIT_INTERVAL);
         if (this.hurtEnemy(e, 2 * p.stats.damage * dmgMult, p, { x, y })) {
           this.killEnemy(e, p);
-          const index = this.enemies.indexOf(e);
-          if (index >= 0) this.enemies.splice(index, 1);
+          this.dropEnemy(e);
         }
         this.emit('hit', { x, y, c: p.colorIdx });
       }
@@ -2901,8 +2920,7 @@ export class Game {
 
   removeBulletKill(e, owner, wing) {
     this.killEnemy(e, owner, wing);
-    const index = this.enemies.indexOf(e);
-    if (index >= 0) this.enemies.splice(index, 1);
+    this.dropEnemy(e);
   }
 
   /** What a Lancer round is worth right now — range flown plus the pilot's run. */
@@ -3010,8 +3028,7 @@ export class Game {
       if (!o || o.hp <= 0 || !this.enemies.includes(o)) continue;
       if (this.hurtEnemy(o, share, owner, o, wing)) {
         this.killEnemy(o, owner, wing);
-        const i = this.enemies.indexOf(o);
-        if (i >= 0) this.enemies.splice(i, 1);
+        this.dropEnemy(o);
       }
     }
     this.bleeding = false;
@@ -3330,10 +3347,11 @@ export class Game {
       const owner = this.players.get(a.owner);
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies[j];
+        if (!e) continue;          // chain kills shorten the list mid-loop
         if (dist2(e.x, e.y, a.x, a.y) > SHRINE.amalgamBlast * SHRINE.amalgamBlast) continue;
         if (this.hurtEnemy(e, SHRINE.amalgamDmg, owner, { x: e.x, y: e.y })) {
           this.killEnemy(e, owner);
-          this.enemies.splice(j, 1);
+          this.dropEnemy(e);
         }
       }
       this.emit('boom', { x: a.x, y: a.y, c: a.c, big: 1, r: SHRINE.amalgamBlast });
@@ -3504,6 +3522,7 @@ export class Game {
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
+      if (!e) continue;          // chain kills shorten the list mid-loop
       if (e.flash > 0) e.flash -= dt;
 
       // --- status effects on the enemy -----------------------------------
@@ -3512,7 +3531,7 @@ export class Game {
         e.hp -= e.burnD * dt * vulnerability(e);
         if (e.hp <= 0) {
           this.killEnemy(e, this.players.get(e.burnBy), e.burnWing);
-          this.enemies.splice(i, 1);
+          this.dropEnemy(e);
           continue;
         }
       }
@@ -3614,7 +3633,7 @@ export class Game {
         e.x += e.vx * sdt; e.y += e.vy * sdt;
         if (e.x < -140 || e.x > WORLD_W + 140 || e.y < -140 || e.y > WORLD_H + 140) {
           this.emit('escaped', { x: clamp(e.x, 10, WORLD_W - 10), y: clamp(e.y, 10, WORLD_H - 10) });
-          this.enemies.splice(i, 1);
+          this.dropEnemy(e);
           continue;                          // escaped: no score, no salvage
         }
       }
@@ -3672,7 +3691,7 @@ export class Game {
     e.x = tx; e.y = ty;
   }
 
-  /** Praetorians flank the Preator and lay down aimed volleys. */
+  /** Praetorians flank the Praetor and lay down aimed volleys. */
   stepPraetorian(e, dt, alive, fireDt = dt) {
     const b = this.enemies.find(x => x.id === e.guardOf);
     e.t += dt;
@@ -4098,7 +4117,7 @@ export class Game {
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         if (this.enemies[i].guardOf === e.id) {
           this.emit('boom', { x: this.enemies[i].x, y: this.enemies[i].y, c: 9, big: 0 });
-          this.enemies.splice(i, 1);
+          this.dropEnemy(e);
         }
       }
     }
@@ -4219,6 +4238,7 @@ export class Game {
       const b = this.pbullets[i];
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies[j];
+        if (!e) continue;          // chain kills shorten the list mid-loop
         if (e.state === 'entering' && e.t < 0) continue;
         if (b.fragment && b.sourceId === e.id) continue;
         const rr = e.r + b.r;
@@ -4388,6 +4408,7 @@ export class Game {
     // enemy bodies -> wingmen
     for (let j = this.enemies.length - 1; j >= 0; j--) {
       const e = this.enemies[j];
+      if (!e) continue;          // chain kills shorten the list mid-loop
       let done = false;
       for (const p of this.players.values()) {
         const w = p.wing.find(x => {
@@ -4400,7 +4421,7 @@ export class Game {
         // One evasion roll per collision, even for a slow fly-through.
         if (p.wing.includes(w)) (e.evadedWings ??= new Set()).add(w.id);
         if (!e.isBoss && e.state !== 'orbit' && !e.praetorian) {
-          if (this.hurtEnemy(e, 2, null, e)) { this.killEnemy(e, null); this.enemies.splice(j, 1); }
+          if (this.hurtEnemy(e, 2, null, e)) { this.killEnemy(e, null); this.dropEnemy(e); }
         }
         done = true;
         break;
@@ -4430,19 +4451,21 @@ export class Game {
       if (p.fieldT <= 0 || !(p.stats.dashDamage > 0)) continue;
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies[j];
+        if (!e) continue;          // chain kills shorten the list mid-loop
         if (p.fieldRamHits.has(e.id) || (e.state === 'entering' && e.t < 0)) continue;
         const reach = CARRIER_FIELD_R + e.r;
         if (dist2(p.x, p.y, e.x, e.y) > reach * reach) continue;
         p.fieldRamHits.add(e.id);
         if (this.hurtEnemy(e, p.stats.dashDamage, p, p)) {
           this.killEnemy(e, p);
-          this.enemies.splice(j, 1);
+          this.dropEnemy(e);
         }
       }
     }
 
     for (let j = this.enemies.length - 1; j >= 0; j--) {
       const e = this.enemies[j];
+      if (!e) continue;          // chain kills shorten the list mid-loop
       // Now that pilots can fly to the top edge, they share the air with the
       // entry lane. A wave still waiting its turn to fly in is not on the field
       // yet and must not be able to run anyone over from off-screen — the same
@@ -4454,7 +4477,7 @@ export class Game {
         if (p.invuln <= 0) {
           this.hurtPlayer(p, e.isBoss ? 2 : 1);
           if (!e.isBoss && e.state !== 'orbit' && !e.praetorian) {
-            if (this.hurtEnemy(e, 2, null, e)) { this.killEnemy(e, null); this.enemies.splice(j, 1); }
+            if (this.hurtEnemy(e, 2, null, e)) { this.killEnemy(e, null); this.dropEnemy(e); }
           }
           break;
         }
@@ -4480,8 +4503,7 @@ export class Game {
       src = { x: best.x, y: best.y };
       if (dead) {
         this.killEnemy(best, owner, b.wing);
-        const idx = this.enemies.indexOf(best);
-        if (idx >= 0) this.enemies.splice(idx, 1);
+        this.dropEnemy(best);
       }
     }
   }

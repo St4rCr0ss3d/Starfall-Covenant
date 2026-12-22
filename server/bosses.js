@@ -4,7 +4,7 @@
 // replay every earlier boss's kit.
 //
 //   sector  5 / 10 — THE WARDEN   (10: shields itself behind a minion ring)
-//   sector 15 / 20 — THE PREATOR  (invulnerable until its Praetorians fall)
+//   sector 15 / 20 — THE PRAETOR  (invulnerable until its Praetorians fall)
 //   sector 25      — THE VIZIER   (decoys, cloaking, sabotage)
 //   sector 26      — THE EMPEROR  (every kit above, in escalating phases)
 // ---------------------------------------------------------------------------
@@ -300,7 +300,7 @@ const warden = {
 };
 
 // ---------------------------------------------------------------------------
-// THE PREATOR — arrives flanked by Praetorians and cannot be scratched until
+// THE PRAETOR — arrives flanked by Praetorians and cannot be scratched until
 // every one of them is destroyed. Enrages once its guard is gone.
 // ---------------------------------------------------------------------------
 const preator = {

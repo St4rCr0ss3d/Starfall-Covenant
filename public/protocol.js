@@ -56,3 +56,35 @@ export const HUD_MECHANICS = Object.freeze({
   sawRadius: 11,
   lastLightBeaconRadius: 260,
 });
+
+// How a pilot steers, whatever is in their hands. The server flies the ship
+// with these and the client predicts with them, so the two cannot disagree.
+export const STEER = Object.freeze({
+  gain: 5,      // px/s asked for per px of distance, so a ship eases onto a cursor
+  dead: 6,      // close enough: hold station, which is what lets a shield mend
+});
+
+/**
+ * Turn an input packet into a heading of length 0..1. Keys win, then a stick
+ * (`sx`,`sy`), then a point to fly to (`tx`,`ty`).
+ */
+export function steerVector(inp, x, y, speed) {
+  const kx = (inp.r ? 1 : 0) - (inp.l ? 1 : 0), ky = (inp.d ? 1 : 0) - (inp.u ? 1 : 0);
+  if (kx || ky) { const n = Math.hypot(kx, ky); return [kx / n, ky / n]; }
+  if (inp.sx || inp.sy) {
+    const n = Math.max(1, Math.hypot(inp.sx || 0, inp.sy || 0));
+    return [(inp.sx || 0) / n, (inp.sy || 0) / n];
+  }
+  if (inp.tx == null) return [0, 0];
+  const dx = inp.tx - x, dy = inp.ty - y, d = Math.hypot(dx, dy);
+  if (d <= STEER.dead) return [0, 0];
+  const m = Math.min(1, d * STEER.gain / (speed || 1)) / d;
+  return [dx * m, dy * m];
+}
+
+/** Which way a cursor pilot dashes: where they steer, else the way they drift. */
+export function dashHeading(ax, ay, vx, vy) {
+  const [x, y] = ax || ay ? [ax, ay] : Math.hypot(vx, vy) > 40 ? [vx, vy] : [0, 0];
+  const n = Math.hypot(x, y);
+  return n ? [x / n, y / n] : [0, 0];
+}

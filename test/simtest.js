@@ -499,7 +499,24 @@ ok('snapshot payload stays lean at 20Hz', bytes < 40000, `${bytes} bytes/snapsho
     `${bots[0].snap?.ps.length} pilots`);
   again.ws.close();
   await sleep(300);
-  bots[2] = back;
+
+  // a wifi drop leaves the old link looking open; coming back must still work
+  const resumed = new Bot('Charlie', bots[2].cookie);
+  await resumed.ready;
+  resumed.send({ t: 'join', code: bots[0].code, resume: 1 });
+  await sleep(600);
+  const seat = resumed.snap?.ps.find(p => p.i === resumed.id);
+  ok('a returning pilot replaces their own dead link',
+    (bots[0].snap?.ps.length ?? 0) === 3 && (seat?.ug ?? 0) === had.ug, `${seat?.ug} refits`);
+  back.ws.close();
+  await sleep(200);
+  ok('and the old link closing late does not take the seat with it', (bots[0].snap?.ps.length ?? 0) === 3);
+  bots[2] = resumed;
+
+  const tick = bots[0].snap.k;
+  bots[0].send({ t: 'pause', v: 1 });
+  await sleep(400);
+  ok('nobody can pause a crew', bots[0].snap.k > tick);
 }
 
 bots[0].send({ t: 'input', l: 'junk', f: {} });
@@ -525,7 +542,15 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
   await sleep(150);
   const abandoned = lone.code;
   lone.send({ t: 'start' });
+  await sleep(300);
+  lone.send({ t: 'pause', v: 1 });
   await sleep(150);
+  const held = lone.snap?.k;
+  await sleep(400);
+  ok('a lone pilot can stop the clock', held != null && lone.snap.k === held);
+  lone.send({ t: 'pause', v: 0 });
+  await sleep(300);
+  ok('and start it again', lone.snap.k > held);
   lone.ws.close();
   await sleep(1500);
   const probe = new Bot(`Probe-${Date.now()}`);

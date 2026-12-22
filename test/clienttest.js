@@ -131,6 +131,8 @@ ok('and the same margin top and bottom',
 // --- 5. behavioural guarantees --------------------------------------------
 ok('no browser storage is used inside the render loop', !/localStorage/.test(render));
 ok('client never blocks input handling while typing in a field', /function typing\(\)/.test(client));
+ok('an abandoned download gives its file back',
+  !/createReadStream\([^\n]*\)\.pipe\(/.test(await fs.readFile(path.join(ROOT, 'server', 'index.js'), 'utf8')));
 ok('reconnect logic is present', /setTimeout\(connect/.test(client));
 ok('the interpolation buffer is measured from the link, not hardcoded',
   /INTERP_MIN\s*=\s*\d+/.test(client) && /INTERP_MAX\s*=\s*\d+/.test(client) &&
@@ -283,7 +285,8 @@ ok('all four crew colours are defined in css and js',
   ok('the left panel carries a crew board and a flight stick',
     html.includes('id="crewBoard"') && html.includes('id="stickCanvas"') &&
     /renderCrewBoard/.test(client) && /drawFlightStick/.test(client));
-  ok('the stick reads local keys, not the network', /drawFlightStick[\s\S]{0,600}keys\.has/.test(client));
+  ok('the stick reads local keys, not the network', /drawFlightStick[\s\S]{0,400}state\.steer/.test(client) &&
+    /steerVector\(inp, P\.x, P\.y, spd\);\s*state\.steer/.test(client));
   ok('the crew board sorts by kills', /sort\(\(a, b\) => b\.ki - a\.ki\)/.test(client));
 
   ok('the boost gauge is driven by the dash cooldown, not the key',
@@ -375,7 +378,7 @@ ok('all four crew colours are defined in css and js',
       return lore > keys - 1;
     })());
   ok('and it names the run\'s actual landmarks, not invented ones',
-    ['Warden', 'Preator', 'Vizier', 'Emperor', 'Starbase', 'Covenant']
+    ['Warden', 'Praetor', 'Vizier', 'Emperor', 'Starbase', 'Covenant']
       .every(n => new RegExp(n).test(/<div class="lore">([\s\S]*?)\n {8}<\/div>/.exec(html)?.[1] || '')));
   ok('and it takes two clicks to fire',
     /wipeArmed/.test(client) && /CLICK AGAIN TO WIPE/.test(client));
@@ -568,9 +571,10 @@ ok('all four crew colours are defined in css and js',
     /ab: m\.ab \? 1 : 0/.test(sanitised),
     'a whitelist that forgets a field silently disables the key that sets it');
   ok('every field the client sends is one the server accepts', (() => {
-    const sent = [...(/t: 'input',([\s\S]*?)\};/.exec(client)?.[1] || '')
-      .matchAll(/(\w+):\s*keys\.has/g)].map(m => m[1]);
-    return sent.length >= 6 && sent.every(k => new RegExp(`${k}: m\\.${k}\\b`).test(sanitised));
+    const body = /function currentInput\(\) \{([\s\S]*?)\n\}/.exec(client)?.[1] || '';
+    const sent = [...body.matchAll(/(\w+):\s*(?:keys\.has|holding)\(/g), ...body.matchAll(/inp\.(\w+) =/g)]
+      .map(m => m[1]);
+    return sent.length >= 11 && sent.every(k => new RegExp(`${k}: (?:axis\\()?m\\.${k}\\b`).test(sanitised));
   })(), 'the two lists have to match or a control quietly stops working');
   ok('a held ability shows panel condition instead of charges',
     /box\.classList\.toggle\('held', !!me\.ac\)/.test(client) &&
@@ -798,7 +802,7 @@ ok('all four crew colours are defined in css and js',
   ok('the ability is held rather than tapped',
     /KeyQ: 'ab', KeyE: 'ab'/.test(client) && /ab: keys\.has\('ab'\) \? 1 : 0/.test(client));
   ok('and the held state rides in the input signature',
-    /\$\{inp\.dash\}\$\{inp\.ab\}/.test(client),
+    /const sig = JSON\.stringify\(inp\)/.test(client),
     'otherwise raising the shield would not be sent until something else changed');
   ok('breaking, mending and raising all make their own noise',
     ['arcbreak', 'arcmend', 'arcup', 'arcdown'].every(n =>
@@ -1295,9 +1299,9 @@ ok('all four crew colours are defined in css and js',
     /load\('opt\.bar', '0'\)/.test(client) && /load\('opt\.fps', '0'\)/.test(client));
   ok('the checkboxes and the hotkeys stay in step', (() => {
     // both routes go through setOpt, and syncSettings ticks the box
-    return /setOpt\('bar', e\.target\.checked\)/.test(client) &&
-      /if \(ob\) ob\.checked = opts\.bar/.test(client) &&
-      /if \(of\) of\.checked = opts\.fps/.test(client);
+    return /setOpt\(el\.dataset\.opt, el\.checked\)/.test(client) &&
+      /for \(const el of optBoxes\) el\.checked = opts\[el\.dataset\.opt\]/.test(client) &&
+      html.includes('data-opt="bar"') && html.includes('data-opt="fps"');
   })());
   ok('the briefing describes what M and F now do',
     /show \/ hide the audio bar/.test(html) && /performance readout/.test(html));

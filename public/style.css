@@ -869,3 +869,46 @@ input[type=range]::-moz-range-thumb{
   opacity:0;pointer-events:none;transition:.25s;z-index:50;
 }
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* ---------- lobby: LAUNCH never scrolls away ---------- */
+.lobbyfoot{position:sticky;bottom:-24px;z-index:3;margin:18px -28px -26px;padding:14px 28px;
+  background:#060b18;border-top:1px solid var(--line);border-radius:0 0 14px 14px}
+.lobbyfoot .hint{margin:0 auto 0 0}
+/* the audio bar shares that corner, so in the lobby it moves out of the way */
+#screen-lobby.active ~ #audiobar{bottom:auto;top:12px}
+
+/* ---------- in-flight menu ---------- */
+#menu{position:absolute;inset:0;z-index:30;display:none;place-items:center;padding:24px;overflow:auto;
+  background:rgba(2,4,10,.72);backdrop-filter:blur(3px)}
+#menu.on{display:grid}
+#menu .panel{width:min(480px,100%)}
+#menu .hint{margin-top:0}
+#menu .row + .hint{margin-top:14px}
+#menu .setslider{margin:12px 0}
+.menucode{margin:12px 0;font-size:12px;letter-spacing:.16em;color:var(--dim)}
+.menucode b{color:#ffb020;font-size:18px;margin-left:8px}
+#btnMenu{position:absolute;left:calc(var(--hudw) + 10px);top:10px;z-index:21;display:none;
+  padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:rgba(6,11,24,.7);
+  color:var(--dim);font:600 10px 'Orbitron',sans-serif;letter-spacing:.16em;cursor:pointer}
+#btnMenu:hover{color:#fff;border-color:var(--cy)}
+#app.run-live #btnMenu{display:block}
+.padfocus{outline:2px solid #ffd23d!important;outline-offset:3px}
+
+/* too narrow for the panels: their borders must not show at the edge either */
+@media(max-width:1179px){ #app.in-flight .hud{display:none} }
+
+/* ---------- mouse and touch ---------- */
+#app.mousefly.in-flight #game{cursor:crosshair}
+#game{touch-action:none}
+#touchpad{position:absolute;right:16px;bottom:16px;z-index:4;display:none;gap:12px;align-items:flex-end}
+#app.touch.in-flight #touchpad{display:flex}
+#touchpad button{width:74px;height:74px;border-radius:50%;border:1px solid rgba(61,245,255,.5);
+  background:rgba(6,14,28,.6);color:#dff;font:600 10px 'Orbitron',sans-serif;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#touchpad button.on{background:rgba(61,245,255,.35)}
+#touchpad [data-touch="suit"]{display:none}
+#app.mecha #touchpad [data-touch="suit"]{display:block}
+
+/* ---------- reduced shaking and flashing ---------- */
+#app.calm *,#app.calm *::before,#app.calm *::after{
+  animation-duration:.01ms!important;animation-iteration-count:1!important}

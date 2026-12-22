@@ -8,6 +8,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from './ws.js';
 
@@ -299,6 +300,11 @@ async function listTracks() {
   };
 }
 
+/** `pipe` alone leaves the file open for good when a listener skips the track. */
+function streamTo(res, stream) {
+  pipeline(stream, res, () => {});    // a dropped download is not an error
+}
+
 /** Streams a file, awarding HTTP Range so browsers can seek in long tracks. */
 async function sendFile(req, res, file) {
   const stat = await fsp.stat(file);
@@ -328,14 +334,14 @@ async function sendFile(req, res, file) {
         'Content-Length': end - start + 1,
       });
       if (req.method === 'HEAD') { res.end(); return; }
-      fs.createReadStream(file, { start, end }).pipe(res);
+      streamTo(res, fs.createReadStream(file, { start, end }));
       return;
     }
   }
 
   res.writeHead(200, { ...head, 'Content-Length': stat.size });
   if (req.method === 'HEAD') { res.end(); return; }
-  fs.createReadStream(file).pipe(res);
+  streamTo(res, fs.createReadStream(file));
 }
 
 const server = http.createServer(async (req, res) => {
@@ -412,6 +418,8 @@ function createRoom() {
     lastDraftTurn: null,
     frame: 0,
     idle: 0,
+    paused: false,        // solo runs only
+    faults: 0,
   };
   rooms.set(room.code, room);
   return room;
@@ -478,6 +486,8 @@ function returnToLobby(room) {
   room.lastPhase = PHASE.LOBBY;
   room.lastDraftTurn = null;
 }
+
+const axis = v => (Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
 
 let nextClientId = 1;
 
@@ -587,6 +597,28 @@ function runLive(room) {
   return roomGames(room).some(g => g.phase !== PHASE.LOBBY && !terminalPhase(g.phase));
 }
 
+/** Only a pilot flying alone may stop the clock. */
+function setPaused(room, on) {
+  const next = !!on && room.clients.size === 1 && !raceActive(room) && runLive(room);
+  if (room.paused === next) return;
+  room.paused = next;
+  broadcast(room, { t: 'paused', v: next });
+}
+
+/**
+ * The same browser is back while its old link still looks open, which is what
+ * a wifi drop leaves behind. Retire that link and hand its seat over.
+ */
+function takeOver(client, room) {
+  const old = [...room.clients].find(c => c !== client && c.profileId === client.profileId);
+  if (!old) return;
+  const wasHost = room.hostId === old.id;
+  leaveRoom(old, { keepSeat: true });
+  rooms.set(room.code, room);         // an emptied lobby would have been dropped
+  if (wasHost) room.hostId = client.id;
+  send(old.ws, { t: 'replaced' });
+}
+
 /** Forget seats nobody came back to. */
 function sweepDropped(room) {
   const now = Date.now();
@@ -602,6 +634,7 @@ function joinRoom(client, room) {
   }
   client.room = room;
   room.clients.add(client);
+  if (room.clients.size > 1) setPaused(room, false);
   const prof = getProfile(client);
 
   if ([...room.clients].some(c => c !== client && c.profileId === client.profileId)) {
@@ -658,6 +691,7 @@ function leaveRoom(client, { keepSeat = false } = {}) {
   const room = client.room;
   if (!room) return;
   room.clients.delete(client);
+  room.paused = false;
   // a dropped link holds the seat; deliberately leaving gives it up
   const g = gameFor(room, client.id);
   const p = g?.players.get(client.id);
@@ -711,7 +745,11 @@ wss.on('connection', (ws, req) => {
       .map(n => ({ n, boss: bossForSector(n) })),
   });
 
+  // One bad message must never take down everybody else's run.
   ws.on('message', raw => {
+    try { onMessage(raw); } catch (e) { console.error('  · message failed:', e); }
+  });
+  function onMessage(raw) {
     if (Buffer.byteLength(raw) > 64 * 1024) { ws.close(1009); return; }
     const now = Date.now();
     if (now - (client.msgAt || 0) >= 1000) { client.msgAt = now; client.msgCount = 0; }
@@ -751,12 +789,17 @@ wss.on('connection', (ws, req) => {
       }
       case 'join': {
         const target = rooms.get(String(m.code || '').toUpperCase().trim());
-        if (!target) { send(ws, { t: 'err', m: 'No room with that code.' }); break; }
+        if (!target) {
+          send(ws, m.resume ? { t: 'gone' } : { t: 'err', m: 'No room with that code.' });
+          break;
+        }
         if (room) leaveRoom(client);
+        if (m.resume) takeOver(client, target);
         joinRoom(client, target);
         break;
       }
       case 'leave': leaveRoom(client); break;
+      case 'pause': if (room) setPaused(room, m.v); break;
       case 'ship': {
         const prof = getProfile(client);
         if (!prof.ships.includes(m.id)) { send(ws, { t: 'err', m: 'Ship not unlocked.' }); break; }
@@ -922,6 +965,9 @@ wss.on('connection', (ws, req) => {
           // held abilities live here too — the Bulwark's barrier is raised for
           // as long as this is set, not fired once like the charge abilities
           ab: m.ab ? 1 : 0,
+          // a stick is a heading, a cursor or finger is a point to fly to
+          sx: axis(m.sx), sy: axis(m.sy),
+          ...(Number.isFinite(m.tx) && Number.isFinite(m.ty) ? { tx: m.tx, ty: m.ty } : {}),
         });
         break;
       }
@@ -973,7 +1019,7 @@ wss.on('connection', (ws, req) => {
       }
       case 'ping': send(ws, { t: 'pong', ts: m.ts }); break;
     }
-  });
+  }
 
   ws.on('close', () => leaveRoom(client, { keepSeat: true }));
   ws.on('error', () => {});
@@ -1047,6 +1093,7 @@ function finishRace(room, winner) {
 
 // --- global tick -----------------------------------------------------------
 const dt = TICK_MS / 1000;
+const MAX_FAULTS = 300;            // about five seconds of nothing but errors
 const MAX_CATCHUP = 5;             // steps per callback; past this we have lost time
 let last = Date.now();
 let acc = 0;                       // real milliseconds owed to the simulation
@@ -1070,13 +1117,30 @@ const tickTimer = setInterval(() => {
   if (steps === 0) return;
 
   for (const room of rooms.values()) {
+    // A fault belongs to the crew that hit it, not to everyone on the server.
+    try {
+      tickRoom(room, steps);
+      if (room.faults) room.faults--;
+    } catch (e) {
+      if (room.faults++ === 0) console.error(`  · crew ${room.code} hit an error:`, e);
+      if (room.faults < MAX_FAULTS) continue;
+      broadcast(room, { t: 'gone', m: 'That run hit an error it could not recover from.' });
+      for (const c of room.clients) c.room = null;
+      rooms.delete(room.code);
+    }
+  }
+}, TICK_MS);
+
+/** Advance one crew and send it what changed. */
+function tickRoom(room, steps) {
     sweepDropped(room);
     if (room.clients.size === 0) {
       if (room.dropped.size === 0) rooms.delete(room.code);
       // A held reconnect seat freezes with the laptop that left it. Simulating
       // an empty battle wastes CPU and could kill the run before anyone returns.
-      continue;
+      return;
     }
+    if (room.paused) return;
     const games = roomGames(room);
     for (const g of games) for (let i = 0; i < steps; i++) g.step(dt);
 
@@ -1175,8 +1239,7 @@ const tickTimer = setInterval(() => {
         }
       }
     }
-  }
-}, TICK_MS);
+}
 
 server.listen(PORT, () => {
   const nets = os.networkInterfaces();

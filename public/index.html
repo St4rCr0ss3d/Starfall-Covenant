@@ -29,7 +29,7 @@
       <p class="abdesc" id="abDesc"></p>
     </section>
     <section class="hudblock crew">
-      <h4>CREW</h4>
+      <h4>CREW <span id="crewCode"></span></h4>
       <div class="crewrows" id="crewBoard"></div>
     </section>
     <section class="hudblock radar">
@@ -151,15 +151,29 @@
         </div>
         <p class="hint" id="setAudioHint">…</p>
 
+        <h3>CONTROLS AND COMFORT</h3>
+        <div class="setopts">
+          <label class="check">
+            <input type="checkbox" data-opt="mouse">
+            <span>Mouse steering</span>
+            <small>Your ship flies toward the cursor. Left button fires, right dashes, middle uses your ability. The keyboard still works.</small>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-opt="calm">
+            <span>Reduce shaking and flashing</span>
+            <small>Turns off screen shake and full-screen flashes, and slows blinking.</small>
+          </label>
+        </div>
+
         <h3>INTERFACE</h3>
         <div class="setopts">
           <label class="check">
-            <input type="checkbox" id="optBar">
+            <input type="checkbox" id="optBar" data-opt="bar">
             <span>Show the audio bar in flight</span>
             <small>Otherwise it stays hidden until you press <b>M</b>.</small>
           </label>
           <label class="check">
-            <input type="checkbox" id="optFps">
+            <input type="checkbox" id="optFps" data-opt="fps">
             <span>Show the performance readout</span>
             <small>Frame rate, quality level and network jitter. Toggles with <b>F</b>.</small>
           </label>
@@ -173,7 +187,7 @@
           flown them alone. The <b>Covenant</b> is the oldest agreement out here and the shortest:
           <i>one pool of lives, one pool of scrap, and nobody undocks until the crew is ready.</i></p>
           <p>The Emperor keeps the corridor shut with four hands. The <b>Warden</b> hides behind
-          bodies it did not ask permission to spend. The <b>Preator</b> will not so much as look
+          bodies it did not ask permission to spend. The <b>Praetor</b> will not so much as look
           at you until its guard is dead. The <b>Viziers</b> — there were never only two, whatever
           the survivors claim — fight with mirrors and lies. And at the end, the <b>Emperor</b>
           wears all three like borrowed coats, then stands back up wearing them at once.</p>
@@ -190,16 +204,21 @@
               <li><b>Space</b> — fire (hold) · <i>Vanguard: launch a fighter</i></li>
               <li><b>Shift</b> — dash (i-frames) · <i>Scout: rift jump</i> · <i>Vanguard: forcefield</i></li>
               <li><b>Q</b> — ship ability (needs a charge) · <i>Bulwark: hold to raise the barrier</i></li>
+              <li><b>E</b> — <i>Mecha-Man: tap to deploy a suit, hold to recall</i></li>
               <li><b>1</b> – <b>4</b> — pick upgrade</li>
+              <li><b>Esc</b> — menu · pauses the game when you fly alone</li>
               <li><b>M</b> — show / hide the audio bar</li>
               <li><b>F</b> — performance readout</li>
+              <li><b>Mouse</b> — turn on mouse steering in Settings</li>
+              <li><b>Gamepad</b> — stick flies · <b>A</b> fire · <b>B</b> dash · <b>X</b> ability · <b>Y</b> suits · <b>Start</b> menu</li>
+              <li><b>Touch</b> — drag anywhere to fly and fire · buttons for the rest</li>
             </ul>
           </div>
           <div>
             <h3>THE RUN</h3>
             <ul class="keys">
               <li>Clear a sector, then every pilot drafts <b>1 of 3</b> upgrades.</li>
-              <li>Bosses hold sectors <b>5, 10</b> (Warden), <b>15, 20</b> (Preator), <b>25</b> (Vizier) and <b>26</b> (Emperor).</li>
+              <li>Bosses hold sectors <b>5, 10</b> (Warden), <b>15, 20</b> (Praetor), <b>25</b> (Vizier) and <b>26</b> (Emperor).</li>
               <li>After every boss the crew docks at a <b>Starbase</b> — spend cores on stock, repairs, lives and <b>wingmen</b>.</li>
               <li>A <b>wingman</b> flies your wing and fires with you, and soaks exactly one hit before it's gone.</li>
               <li>Take one <b>crew contract</b> per visit for a rare requisition or a scrap payout.</li>
@@ -239,11 +258,11 @@
       <div class="grid small" id="lobbyShips"></div>
       <h3>LOADOUT <span class="slotcount" id="lobbySlots">0/2</span></h3>
       <div class="loadrow" id="lobbyLoadout"></div>
-      <div class="row gap end">
+      <div class="row gap end lobbyfoot">
+        <p class="hint" id="lobbyHint"></p>
         <button class="btn" id="btnLeave">LEAVE</button>
         <button class="btn primary big" id="btnStart">LAUNCH</button>
       </div>
-      <p class="hint" id="lobbyHint"></p>
     </div>
   </section>
 
@@ -308,6 +327,40 @@
         <button class="btn" id="btnEndLobby">BACK TO CREW</button>
         <button class="btn primary big" id="btnAgain">RUN IT BACK</button>
       </div>
+    </div>
+  </section>
+
+  <!-- ================= IN-FLIGHT MENU ================= -->
+  <button id="btnMenu" title="Menu (Esc)">MENU</button>
+  <div id="touchpad">
+    <button data-touch="suit">SUIT</button>
+    <button data-touch="ability">ABILITY</button>
+    <button data-touch="dash">DASH</button>
+  </div>
+  <section id="menu" role="dialog" aria-labelledby="menuTitle">
+    <div class="panel">
+      <h2 id="menuTitle">MENU</h2>
+      <p class="hint" id="menuNote"></p>
+      <p class="menucode">CREW CODE <b id="menuCode"></b></p>
+      <label class="setslider"><span>MUSIC</span><input type="range" id="menuMusic" min="0" max="100" value="45"></label>
+      <label class="setslider"><span>SFX</span><input type="range" id="menuSfx" min="0" max="100" value="60"></label>
+      <div class="setopts">
+          <label class="check">
+            <input type="checkbox" data-opt="mouse">
+            <span>Mouse steering</span>
+            <small>Left fires, right dashes, middle uses your ability.</small>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-opt="calm">
+            <span>Reduce shaking and flashing</span>
+            <small>Also slows blinking.</small>
+          </label>
+      </div>
+      <div class="row gap end">
+        <button class="btn danger" id="btnQuit">LEAVE RUN</button>
+        <button class="btn primary big" id="btnResume">RESUME</button>
+      </div>
+      <p class="hint">Medals are only banked when a run ends, so leaving early forfeits this run's.</p>
     </div>
   </section>
 

@@ -289,6 +289,7 @@ export class Renderer {
     this.particles = [];
     this.stars = [];
     this.shake = 0;
+    this.calm = false;      // no shaking, no full-screen flashes
     this.t = 0;
     this.flash = 0;
     this.q = QUALITY[DEFAULT_QUALITY];
@@ -935,7 +936,7 @@ export class Renderer {
     ctx.fillStyle = '#04060f';
     ctx.fillRect(0, 0, this.cv.width, this.cv.height);
 
-    const sh = this.shake;
+    const sh = this.calm ? 0 : this.shake;
     ctx.setTransform(this.scale, 0, 0, this.scale,
       this.ox + (Math.random() - 0.5) * sh, this.oy + (Math.random() - 0.5) * sh);
 
@@ -979,7 +980,7 @@ export class Renderer {
     this.frame(ctx);
     this.drawHUD(s, localId, dt);
 
-    if (this.flash > 0.01) {
+    if (this.flash > 0.01 && !this.calm) {
       ctx.fillStyle = `rgba(255,255,255,${this.flash * 0.35})`;
       ctx.fillRect(0, 0, WORLD_W, WORLD_H);
     }
@@ -2305,7 +2306,7 @@ export class Renderer {
       const col = p.s === 'reliquary' ? '#a86bff'
         : suit ? suit.color
         : p.s === 'lastlight' ? '#efff32' : (COLORS[p.c] || '#3df5ff');
-      const blink = p.iv && Math.floor(this.t * 22) % 2 === 0;
+      const blink = p.iv && Math.floor(this.t * (this.calm ? 3 : 22)) % 2 === 0;
 
       // A marksman's sight, on your own ship only — six of these on screen at
       // once would be a cage rather than an aid. Drawn before the transform so
@@ -2358,7 +2359,7 @@ export class Renderer {
         ctx.save();
         ctx.translate(gx - p.x, gy - p.y);
         // phased with its pilot, and it should look it
-        const blink = giv && Math.floor(this.t * 22) % 2 === 0;
+        const blink = giv && Math.floor(this.t * (this.calm ? 3 : 22)) % 2 === 0;
         ctx.globalAlpha = blink ? 0.25 : 0.55 + 0.15 * ghp;
         this.drawHull('golem', ghp > 1 ? '#a86bff' : '#ff7a4d');
         ctx.restore();
@@ -2443,7 +2444,7 @@ export class Renderer {
         ctx.save();
         ctx.translate(wx, wy);
         // phased escorts flicker like the pilot does
-        ctx.globalAlpha = wiv && Math.floor(this.t * 22) % 2 === 0 ? 0.3 : 0.9;
+        ctx.globalAlpha = wiv && Math.floor(this.t * (this.calm ? 3 : 22)) % 2 === 0 ? 0.3 : 0.9;
         ctx.strokeStyle = p.fate ? '#6effdc' : col; ctx.lineWidth = p.fate ? 2 : 1;
         ctx.setLineDash([3, 4]);
         ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(p.x - wx, p.y - wy); ctx.stroke();
@@ -2460,7 +2461,7 @@ export class Renderer {
         ctx.save();
         ctx.translate(fx, fy);
         if (home) ctx.rotate(Math.PI);          // nose points back at the deck
-        ctx.globalAlpha = fiv && Math.floor(this.t * 22) % 2 === 0 ? 0.35 : 1;
+        ctx.globalAlpha = fiv && Math.floor(this.t * (this.calm ? 3 : 22)) % 2 === 0 ? 0.35 : 1;
         // a fighter that has already taken a hit trails smoke
         if (fhp < 2) {
           ctx.strokeStyle = '#ff8a4d';
@@ -2712,7 +2713,7 @@ export class Renderer {
     // red wash around the edges while an ambush alarm is live
     if (this.alarm > 0) {
       this.alarm -= dtHud;
-      const pulse = 0.18 + 0.16 * Math.abs(Math.sin(this.t * 9));
+      const pulse = this.calm ? 0.2 : 0.18 + 0.16 * Math.abs(Math.sin(this.t * 9));
       const g = ctx.createLinearGradient(0, 0, 0, WORLD_H);
       g.addColorStop(0, `rgba(255,60,40,${pulse})`);
       g.addColorStop(0.35, 'rgba(255,60,40,0)');

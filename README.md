@@ -47,7 +47,28 @@ in `server/ws.js`.
 | `Q` | your ship's ability (spends a charge) |
 | `E` | Mecha-Man deploys one suit on tap and recalls one every 0.4 seconds on hold |
 | `1` – `4` | pick an upgrade during a draft |
-| `M` | mute / unmute |
+| `Esc` | menu: volume, settings, crew code, leave the run. Pauses the game when you fly alone |
+| `M` | show / hide the audio bar |
+| `F` | show / hide the performance readout |
+
+**Mouse.** Turn on *Mouse steering* in Settings or the `Esc` menu. The ship flies toward the
+cursor, left button fires, right dashes, middle uses your ability. A movement key takes over
+until the mouse next moves.
+
+**Gamepad.** The stick flies, `A` or the right trigger fires, `B` or the left bumper dashes, `X`
+or the right bumper uses your ability, `Y` works the suits and `Start` opens the menu. The same
+stick and `A` work the menus, drafts and shop.
+
+**Touch.** Drag anywhere on the field to fly and fire. Buttons cover dash, ability and suits.
+
+No way of flying is faster than another: the server turns them all into the same heading and
+moves the ship at its own speed.
+
+**Reduce shaking and flashing** in Settings turns off screen shake and full-screen flashes. It
+starts on if your system asks for reduced motion.
+
+If your link drops, or you refresh the page, the game rejoins your crew by itself. Your seat is
+held for three minutes.
 
 One player clicks **CREATE CREW** and shares the 4-letter code. Everyone else types it into
 **JOIN**. The host launches.
@@ -66,7 +87,7 @@ One player clicks **CREATE CREW** and shares the 4-letter code. Everyone else ty
 | Sector | Boss | What makes it different |
 | --- | --- | --- |
 | 5, 10 | **The Warden** | Three phases of radial bursts, aimed shotguns, spiral sweeps and minion summons. At sector 10 it also **raises a ring of bodyguards** around itself — they physically block your fire and blunt what gets through. Breaking the ring buys the crew a long open window (about 20 seconds, shortening as it takes damage) before it can raise another. |
-| 15, 20 | **The Preator** | Arrives flanked by **Praetorians** — heavy elite guards. The Preator itself is *completely immune* until every guard is dead. A proper bullet-hell fight: multi-rank walls that stack a maze of gaps, **pincer** fire converging from both flanks, and **fragmenting shells** that throw a ring of bullets across the arena on impact. Once the guard falls it enrages, speeds up, and starts ramming. Sector 20 brings four guards instead of two. |
+| 15, 20 | **The Praetor** | Arrives flanked by **Praetorians** — heavy elite guards. The Praetor itself is *completely immune* until every guard is dead. A proper bullet-hell fight: multi-rank walls that stack a maze of gaps, **pincer** fire converging from both flanks, and **fragmenting shells** that throw a ring of bullets across the arena on impact. Once the guard falls it enrages, speeds up, and starts ramming. Sector 20 brings four guards instead of two. |
 | 25 | **The Viziers** | **Two of them, at once.** Neither fights straight: they split into **decoys** identical to the real thing, **cloak** and reappear elsewhere, seed **proximity mines**, and cast **sabotage rings** — a circle of bolts pinned around a pilot that sweeps like a saw for a beat and then looses inward at wherever that pilot has got to. They deal no damage but knock a system offline: jammed weapons, scrambled steering or fouled engines. Thrown straight they were the easiest thing in the fight to sidestep, and a Vizier that rolled them three times running was giving you ten seconds off. Now you cannot dodge by standing still, you cannot dodge by running straight, and anyone else caught inside the ring has to leave *through* it. They pool one health bar, and the encounter still pays a single medal. |
 | 26 | **The Emperor** | Starts with the Warden's kit and gains another boss's arsenal at every phase break. Empty its health bar and it does not die — it **ascends**, refilling into a second, harder stage that runs every kit at once, hits roughly twice as hard, and folds **raider ambush packs** into the throne room while you fight. Throughout, it fires **Starfall** on a clock of its own: a long, unmistakable tell, then three or more walls of fire from the throne, each a full ring with a single gap that moves between waves. It runs *beside* the kit rotation rather than inside it — the throne inherits three arsenals, so it can honestly roll three harmless sabotage volleys in a row, and a final boss should never get a quiet minute by accident. |
 
@@ -137,7 +158,7 @@ Beyond the grunts, weavers, shooters, tanks and elites:
   on *right now*. The shell paints a marked circle where it will land, tightens the reticle as
   it falls, and then detonates in a blast radius for two hull — catching wingmen and anyone
   else standing in it. It never tracks you, so the counter is simply to walk out of the circle.
-  The Preator and the Emperor use the same shells.
+  The Praetor and the Emperor use the same shells.
 - **Maulers** appear from sector 16. These armored divers have 18 base HP.
   They carry no guns and attack by ramming. Sidestep their dives to keep firing at the back row.
 - **Mine Layers** join the back row from sector 18. They can maintain at most two mines at once.
@@ -1059,7 +1080,7 @@ Five suites run without a browser.
 
 - **`test/gametest.js`** — drives the `Game` class at thousands of ticks per second: content
   sanity, formations and dives, support auras, artillery, every boss's signature mechanic
-  (the Warden's ring, the Preator's invulnerable guard, the Vizier's decoys and sabotage, the
+  (the Warden's ring, the Praetor's invulnerable guard, the Vizier's decoys and sabotage, the
   Emperor's kit accumulation), the Starbase economy, wingmen (formation, escort fire,
   interception, the cap, persistence), every contract's pass *and* fail path, the medal
   economy, the two-slot loadout and what each unlock is worth, every reworked and trade-off

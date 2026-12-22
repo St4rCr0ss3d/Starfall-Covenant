@@ -7719,6 +7719,67 @@ function rollOffersHas(player, risky) {
   }
 }
 
+// One hit can kill a whole web. Whoever is walking the enemy list at the time
+// must neither fall off its end nor remove the wrong hull.
+{
+  const web = (ship, hp) => {
+    const g = new Game({ seed: 3 });
+    const p = g.addPlayer(1, 'W', ship, {}, 0);
+    g.startRun(); g.level = 5; g.phase = PHASE.COMBAT; g.enemies.length = 0;
+    const es = hp.map((h, i) => ({ id: g.id(), kind: 0, x: 600 + i * 20, y: 300, r: 14, hp: h, maxHp: h,
+      state: 'formation', t: 0, cores: 0, score: 0 }));
+    g.enemies.push(...es);
+    return { g, p, es };
+  };
+  {
+    const { g, es } = web('reliquary', [2, 2, 2]);
+    es.forEach(e => { e.web = es.filter(x => x !== e); });
+    g.amalgams.push({ id: 9, owner: 1, c: 0, x: 620, y: 300, hp: 2, r: 13, t: 0, ang: 0 });
+    let threw = null;
+    try { g.stepAmalgams(DT); } catch (e) { threw = e.message; }
+    ok('an amalgam that sets off a whole web does not crash', !threw && g.enemies.length === 0, threw || '');
+  }
+  {
+    const { g, p, es } = web('weaver', [1, 50, 5, 50]);
+    p.stats.dashDamage = 6;
+    es[2].web = [es[0]]; es[0].web = [es[2]];
+    g.ramPath(p, es[2].x, 290, es[2].x, 300, new Set([es[1].id, es[3].id]));
+    ok('a ram through a web removes the dead and only the dead',
+      g.enemies.length === 2 && g.enemies.includes(es[1]) && g.enemies.includes(es[3]),
+      g.enemies.map(e => es.indexOf(e) + ':' + e.hp).join(' '));
+  }
+}
+
+// Steering by stick, cursor or finger.
+{
+  const fly = (input, secs, prep = () => {}) => {
+    const g = new Game({ seed: 5 });
+    const p = g.addPlayer(1, 'M', 'scout', {}, 0);
+    g.startRun(); g.phase = PHASE.COMBAT; g.enemies.length = 0; g.spawnQueue.length = 0;
+    p.x = 300; p.y = 600; p.vx = p.vy = 0; p.invuln = 9999;
+    prep(g, p);
+    let top = 0;
+    for (let i = 0; i < secs * 60; i++) { g.setInput(1, input); g.stepPlayers(DT, false); top = Math.max(top, Math.hypot(p.vx, p.vy)); }
+    return { g, p, top };
+  };
+  const keys = fly({ r: 1 }, 1), far = fly({ tx: 1200, ty: 600 }, 1), stick = fly({ sx: 1, sy: 0 }, 1);
+  ok('a cursor and a stick are exactly as fast as the keys',
+    Math.abs(far.p.x - keys.p.x) < 1 && Math.abs(stick.p.x - keys.p.x) < 1,
+    `${keys.p.x.toFixed(0)} / ${far.p.x.toFixed(0)} / ${stick.p.x.toFixed(0)}`);
+  ok('no input can ask for more than full speed', fly({ sx: 1, sy: 1 }, 1).top <= keys.top + 1);
+  const half = fly({ sx: 0.5, sy: 0 }, 1);
+  ok('half a stick is half the speed', Math.abs(half.top / keys.top - 0.5) < 0.02);
+  const there = fly({ tx: 500, ty: 500 }, 3);
+  ok('a ship settles on the cursor instead of shaking around it',
+    Math.hypot(there.p.x - 500, there.p.y - 500) < 8 && Math.hypot(there.p.vx, there.p.vy) < 5);
+  const mend = fly({ tx: 300, ty: 600 }, 6, (g, p) => { p.stats.shieldMax = 1; p.shield = 0; });
+  ok('holding station on the cursor still mends a shield', mend.p.shield === 1);
+  const edge = fly({ tx: 0, ty: 800 }, 10, (g, p) => { p.stats.shieldMax = 1; p.shield = 0; });
+  ok('and so does a cursor past the edge of the field', edge.p.shield === 1);
+  const dash = fly({ tx: 330, ty: 600, dash: 1 }, 0.15, (g, p) => { p.shipId = 'bulwark'; p.stats.rift = false; p.dashT = 0; });
+  ok('a dash carries past a nearby cursor', dash.p.x > 380, `${dash.p.x.toFixed(0)}`);
+}
+
 const failed = results.filter(r => !r.pass);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed\n`);
 process.exit(failed.length ? 1 : 0);

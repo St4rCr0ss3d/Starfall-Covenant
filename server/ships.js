@@ -89,7 +89,7 @@ export function shotRadius(size, flown) {
 export const SHIPS = [
   {
     id: 'scout', name: 'SCOUT', unlockCost: 0, ability: 'freeze',
-    blurb: 'Fast and fragile, phases out for a full second whenever it is clipped, and does not ' +
+    blurb: 'Fast and fragile, phases out for 1.75 seconds whenever it is clipped, and does not ' +
       'dodge so much as leave. Every jump tears a rift the whole crew can follow it through.',
     // trades a little raw damage for Ghost Protocol as standard, which is what
     // makes three hull points survivable

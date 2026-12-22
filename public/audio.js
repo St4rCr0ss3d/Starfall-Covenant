@@ -191,7 +191,7 @@ class SfxBank {
 }
 
 const BOSS_TITLES = {
-  warden: 'The Warden', preator: 'The Preator',
+  warden: 'The Warden', preator: 'The Praetor',
   vizier: 'The Vizier', emperor: 'The Emperor',
 };
 
@@ -539,7 +539,7 @@ const SOUNDS = {
     s.tone({ f0: 1500, f1: 250, type: 'sine', dur: 0.26, gain: 0.11 * v });
     s.noise({ dur: 0.22, gain: 0.08 * v, f0: 4000, f1: 400, type: 'bandpass', q: 3 });
   },
-  charge: (s, v) => {    // the Preator winds up a ram
+  charge: (s, v) => {    // the Praetor winds up a ram
     s.tone({ f0: 120, f1: 520, type: 'sawtooth', dur: 0.75, gain: 0.2 * v });
     s.noise({ dur: 0.7, gain: 0.14 * v, f0: 300, f1: 2400, type: 'bandpass', q: 1.5 });
   },

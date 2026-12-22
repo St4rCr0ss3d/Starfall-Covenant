@@ -9,7 +9,7 @@
 
 export const ACHIEVEMENTS = [
   { id: 'warden', name: 'Jailbreak', desc: 'Fell the Warden' },
-  { id: 'preator', name: 'Past the Guard', desc: 'Fell the Preator' },
+  { id: 'preator', name: 'Past the Guard', desc: 'Fell the Praetor' },
   { id: 'vizier', name: 'No More Mirrors', desc: 'Fell the Viziers' },
   { id: 'emperor', name: 'Regicide', desc: 'Fell the Emperor' },
   {

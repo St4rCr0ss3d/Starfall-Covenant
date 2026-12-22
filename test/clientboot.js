@@ -105,6 +105,9 @@ globalThis.document = {
       return ['screen-title', 'screen-lobby', 'screen-draft', 'screen-starbase', 'screen-end']
         .map(id => el(`#${id}`));
     }
+    if (sel === 'input[data-opt]') return ['bar', 'fps', 'mouse', 'calm'].map(k => {
+      const e = el('#opt' + k[0].toUpperCase() + k.slice(1)); e.dataset.opt = k; return e;
+    });
     if (sel === '.tab') return ['play', 'hangar', 'help'].map(t => { const e = makeEl(); e.dataset.tab = t; return e; });
     if (sel === '.tabpage') return [makeEl(), makeEl(), makeEl()];
     // buy buttons must keep their identity so a later click hits the same handler
@@ -166,6 +169,12 @@ globalThis.devicePixelRatio = 2;
 globalThis.location = { protocol: 'http:', host: 'localhost:3000' };
 
 const storage = new Map();
+const tabStorage = new Map();
+globalThis.sessionStorage = {
+  getItem: k => (tabStorage.has(k) ? tabStorage.get(k) : null),
+  setItem: (k, v) => tabStorage.set(k, String(v)),
+  removeItem: k => tabStorage.delete(k),
+};
 globalThis.localStorage = {
   getItem: k => (storage.has(k) ? storage.get(k) : null),
   setItem: (k, v) => storage.set(k, String(v)),
@@ -976,8 +985,70 @@ ok('typing in a text field does not fire game input',
 recv({ t: 'err', m: 'Room is full (4 max).' });
 ok('server errors surface as a toast', el('#toast').textContent.includes('Room is full'));
 
+// --- controls and the in-flight menu ----------------------------------------
+{
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const lastInput = () => sent.findLast(m => m.t === 'input');
+  fireWindow('blur');
+  recv({ t: 'joined', code: 'WXYZ', id: 7 });
+  recv({ t: 's', s: { ...snap().s, ph: 'combat' } });
+  for (const id of ['title', 'lobby', 'draft', 'starbase', 'end']) el(`#screen-${id}`).classList.remove('active');
+
+  document.activeElement = { tagName: 'INPUT', type: 'range' };
+  fireWindow('keydown', { code: 'KeyD', preventDefault() {} });
+  await wait(60);
+  ok('a volume slider left in focus does not take the controls away', lastInput()?.r === 1);
+  fireWindow('keyup', { code: 'KeyD', preventDefault() {} });
+  document.activeElement = { tagName: 'BODY' };
+
+  el('#optMouse').checked = true; el('#optMouse').dispatch('change', {});
+  fireWindow('pointermove', { pointerType: 'mouse', pointerId: 1, clientX: 700, clientY: 450 });
+  await wait(60);
+  ok('mouse steering sends the point under the cursor',
+    Math.abs(lastInput().tx - 640) <= 1 && Math.abs(lastInput().ty - 400) <= 1, JSON.stringify(lastInput()));
+  el('#game').dispatch('mousedown', { button: 0, preventDefault() {} });
+  await wait(40);
+  ok('the left button fires', lastInput().f === 1);
+  fireWindow('mouseup', { button: 0 });
+  fireWindow('keydown', { code: 'KeyA', preventDefault() {} });
+  await wait(40);
+  ok('a movement key takes over from the cursor', lastInput().l === 1 && lastInput().tx === undefined && lastInput().f === 0);
+
+  fireWindow('keydown', { code: 'Escape', preventDefault() {} });
+  await wait(40);
+  ok('Esc opens the menu, asks to pause and lets go of the controls',
+    el('#menu').classList.contains('on') && sent.findLast(m => m.t === 'pause')?.v === 1 && lastInput().l === 0);
+  recv({ t: 'paused', v: true });
+  ok('a lone pilot is told the game is stopped', el('#menuTitle').textContent === 'PAUSED');
+  fireWindow('keydown', { code: 'KeyD', preventDefault() {} });
+  await wait(40);
+  ok('flight keys do nothing behind the menu', lastInput().r === 0);
+  fireWindow('keydown', { code: 'Escape', preventDefault() {} });
+  ok('Esc again resumes', !el('#menu').classList.contains('on') && sent.findLast(m => m.t === 'pause')?.v === 0);
+  recv({ t: 'paused', v: false });
+
+  const button = i => ({ pressed: i, value: i ? 1 : 0 });
+  let gp = { axes: [0.6, 0, 0, 0], buttons: Array.from({ length: 16 }, (_, i) => button(i === 0)) };
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { getGamepads: () => [gp] } });
+  await wait(60);
+  ok('a gamepad flies and fires', lastInput().sx > 0.3 && lastInput().sx < 0.7 && lastInput().f === 1, JSON.stringify(lastInput()));
+  gp = null;
+  await wait(60);
+  ok('unplugging it lets go of everything', !lastInput().sx && lastInput().f === 0);
+  if (real) Object.defineProperty(globalThis, 'navigator', real); else delete globalThis.navigator;
+}
+
 sock.onclose();
 await new Promise(r => setTimeout(r, 20));
+ok('a lost link keeps the crew code ready', el('#codeInput').value === 'WXYZ');
+await new Promise(r => setTimeout(r, 1650));
+{
+  const j = sent.findLast(m => m.t === 'join');
+  ok('and rejoins the crew by itself', j?.code === 'WXYZ' && j.resume === 1);
+  recv({ t: 'gone' });
+  ok('a crew that no longer exists is forgotten', !tabStorage.has('sc.crew') && el('#codeInput').value === '');
+}
 ok('a dropped connection returns to the title screen',
   el('#screen-title').classList.contains('active'));
 

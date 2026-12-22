@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 import { Renderer, QUALITY, DEFAULT_QUALITY, WORLD_W, WORLD_H, COLORS, SCENES, hullReach, squadReach, squadDrop, suitStyle, SUIT_STATUS } from './render.js';
 import { AudioDirector } from './audio.js';
-import { PLAYER_BAND_TOP, ENEMY_FLAGS as EF, HUD_MECHANICS, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from './protocol.js';
+import { PLAYER_BAND_TOP, ENEMY_FLAGS as EF, HUD_MECHANICS, steerVector, dashHeading, LAST_LIGHT_CORE_R, LAST_LIGHT_PARTS } from './protocol.js';
 
 // mirrors PLAYER_BAND_TOP in server/constants.js (a test asserts they match)
 const $ = sel => document.querySelector(sel);
@@ -132,25 +132,68 @@ function persistProfileCookie(profile) {
 // ---------------------------------------------------------------------------
 // Networking
 // ---------------------------------------------------------------------------
+// The crew this tab belongs to. Kept per tab, so a refresh or a dropped link
+// finds its own way back without anyone retyping the code.
+const CREW_KEY = 'sc.crew';
+function crewCode() { try { return sessionStorage.getItem(CREW_KEY) || ''; } catch { return ''; } }
+function setCrewCode(code) {
+  try { code ? sessionStorage.setItem(CREW_KEY, code) : sessionStorage.removeItem(CREW_KEY); } catch {}
+}
+
+/** Everything a finished, lost or abandoned crew leaves on this screen. */
+function clearCrew() {
+  releaseAll();
+  closeMenu();
+  state.latest = null; state.buffer.length = 0; state.frozen = null; state.paused = false;
+  state.room = null; state.predict = null; state.phase = 'lobby';
+  lastPhase = null; lastLevel = 0;
+  showScreen('screen-title');
+}
+
+const LINK_CHECK_MS = 2000, LINK_DEAD_MS = 8000;
+
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}`);
   state.ws = ws;
   $('#connStatus').textContent = 'connecting…';
 
+  // A dropped wifi link can look open for a minute, so ask rather than wait.
+  // Judged only by a ping that went unanswered: a throttled background tab
+  // sends them rarely but still hears the replies.
+  let heard = performance.now(), pinged = 0;
+  const beat = setInterval(() => {
+    if (ws.readyState !== 1) return;
+    const now = performance.now();
+    if (pinged > heard) {
+      if (now - pinged > LINK_DEAD_MS) { ws.onclose(); try { ws.close(); } catch {} }
+      return;
+    }
+    pinged = now;
+    send({ t: 'ping' });
+  }, LINK_CHECK_MS);
+
   ws.onopen = () => {
     $('#connStatus').textContent = 'link established';
     sendHello();
+    const code = crewCode();
+    if (code) {
+      $('#connStatus').textContent = `rejoining crew ${code}…`;
+      send({ t: 'join', code, resume: 1 });
+    }
   };
   ws.onclose = () => {
-    $('#connStatus').textContent = 'disconnected — retrying…';
-    state.latest = null; state.buffer.length = 0;
-    state.room = null; state.predict = null; lastPhase = null;
-    showScreen('screen-title');
+    clearInterval(beat);
+    ws.onclose = ws.onmessage = null;
+    clearCrew();
+    const code = crewCode();
+    if (code) $('#codeInput').value = code;
+    $('#connStatus').textContent = code
+      ? `link lost — rejoining crew ${code}…` : 'disconnected — retrying…';
     setTimeout(connect, 1500);
   };
   ws.onerror = () => {};
-  ws.onmessage = ev => handle(JSON.parse(ev.data));
+  ws.onmessage = ev => { heard = performance.now(); handle(JSON.parse(ev.data)); };
 }
 
 function send(o) {
@@ -202,6 +245,10 @@ function handle(m) {
 
     case 'joined':
       state.room = m.code;
+      setCrewCode(m.code);
+      setText('#crewCode', m.code);
+      setText('#menuCode', m.code);
+      $('#connStatus').textContent = 'link established';
       $('#roomCode').textContent = m.code;
       showScreen('screen-lobby');
       break;
@@ -229,6 +276,7 @@ function handle(m) {
       break;
 
     case 's': {
+      if (!state.room) break;           // a last frame from a crew just left
       const s = m.s;
       const now = performance.now();
       if (state.net.last) {
@@ -299,6 +347,27 @@ function handle(m) {
       break;
     }
 
+    // the crew this tab was trying to get back to no longer exists
+    case 'gone':
+      setCrewCode('');
+      $('#codeInput').value = '';
+      $('#connStatus').textContent = 'link established';
+      clearCrew();
+      toast(m.m || 'That crew has disbanded.');
+      break;
+
+    case 'replaced':
+      setCrewCode('');
+      clearCrew();
+      toast('This crew is now open in another tab.');
+      break;
+
+    case 'paused':
+      state.paused = !!m.v;
+      if (!m.v) { state.buffer.length = 0; state.net.last = 0; }
+      syncMenu();
+      break;
+
     case 'err': toast(m.m); break;
   }
 }
@@ -340,29 +409,308 @@ const MAP = {
 
 function typing() {
   const a = document.activeElement;
-  return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA');
+  if (!a || (a.tagName !== 'INPUT' && a.tagName !== 'TEXTAREA')) return false;
+  // A slider or checkbox keeps focus after it is used. In flight that must not
+  // take the stick away; in a menu its arrow keys are its own.
+  return !(/^(range|checkbox)$/.test(a.type) && flying());
 }
 
+/** At the controls: aboard, with no screen or menu in the way. */
+function flying() {
+  return !!state.room && !menuOpen && !$$('.screen').some(s => s.classList.contains('active'));
+}
+
+// --- held controls -------------------------------------------------------
+// Keyboard, mouse, pad and touch each hold a control in their own name, so
+// letting go of one never releases what another is still holding.
+const held = { f: new Set(), dash: new Set() };
+const holding = a => keys.has(a) || !!held[a]?.size;
+function hold(action, src, on) { if (on) held[action].add(src); else held[action].delete(src); }
+
+function abilityDown(src) {
+  const first = abilityKeys.size === 0;
+  abilityKeys.add(src); keys.add('ab');
+  if (first && state.room) send({ t: 'ability', held: 1 });
+}
+function abilityUp(src) {
+  if (!abilityKeys.delete(src) || abilityKeys.size) return;
+  keys.delete('ab');
+  if (state.room) send({ t: 'ability', held: 0 });
+}
+function suitDown() {
+  if (suitHeld || !state.room) return;
+  suitHeld = true;
+  send({ t: 'suit', held: 1 });
+}
+function suitUp(cancel = false) {
+  if (!suitHeld) return;
+  suitHeld = false;
+  if (state.room) send(cancel ? { t: 'suit', held: 0, cancel: true } : { t: 'suit', held: 0 });
+}
+const flyingMecha = () => state.latest?.ps.find(p => p.i === state.id)?.s === 'mecha';
+
+/** Let go of everything: focus lost, link lost, or a menu opened. */
+function releaseAll() {
+  suitUp(true);
+  if (abilityKeys.size && state.room) send({ t: 'ability', held: 0 });
+  abilityKeys.clear(); keys.clear();
+  held.f.clear(); held.dash.clear();
+  aim.x = null; aim.finger = null; pad.sx = pad.sy = 0;
+}
+
+// --- steering without keys -----------------------------------------------
+const aim = { x: null, y: null, finger: null, dx: 0, dy: 0 };   // a point to fly to
+const pad = { sx: 0, sy: 0, was: [], used: false, spot: null };
+
+/** The input packet, which is also what local prediction flies on. */
+function currentInput() {
+  const inp = {
+    l: keys.has('l') ? 1 : 0, r: keys.has('r') ? 1 : 0,
+    u: keys.has('u') ? 1 : 0, d: keys.has('d') ? 1 : 0,
+    f: holding('f') ? 1 : 0, dash: holding('dash') ? 1 : 0,
+    ab: keys.has('ab') ? 1 : 0,
+  };
+  if (pad.sx || pad.sy) { inp.sx = pad.sx; inp.sy = pad.sy; }
+  else if (aim.x != null) { inp.tx = aim.x; inp.ty = aim.y; }
+  return inp;
+}
+
+/** Page coordinates to play-field coordinates. */
+function toWorld(e) {
+  const box = renderer.cv.getBoundingClientRect();
+  return {
+    x: ((e.clientX - box.left) * renderer.dpr - renderer.ox) / renderer.scale,
+    y: ((e.clientY - box.top) * renderer.dpr - renderer.oy) / renderer.scale,
+  };
+}
+function aimAt(x, y) {
+  aim.x = Math.round(Math.max(0, Math.min(WORLD_W, x)));
+  aim.y = Math.round(Math.max(0, Math.min(WORLD_H, y)));
+}
+
+const field = $('#game');
+const MOUSE = { 0: 'f', 1: 'ab', 2: 'dash' };
+field.addEventListener('pointerdown', e => {
+  if (!flying()) return;
+  if (e.pointerType === 'touch') {
+    if (aim.finger != null) return;
+    // Dragging moves the ship by as much as the finger moves, from wherever it
+    // lands, so a hand never has to cover the ship it is flying.
+    const me = state.predict || state.latest?.ps.find(p => p.i === state.id);
+    if (!me) return;
+    const w = toWorld(e);
+    aim.finger = e.pointerId; aim.dx = me.x - w.x; aim.dy = me.y - w.y;
+    aimAt(me.x, me.y);
+    hold('f', 'touch', true);
+    field.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+    return;
+  }
+});
+function mouseButton(button, on) {
+  const action = MOUSE[button];
+  if (action === 'ab') { if (on) abilityDown('mouse'); else abilityUp('mouse'); }
+  else if (action) hold(action, 'mouse', on);
+}
+// Mouse events, because pointer events report only the first of several buttons.
+field.addEventListener('mousedown', e => {
+  if (opts.mouse && flying()) { mouseButton(e.button, true); e.preventDefault(); }
+});
+addEventListener('mouseup', e => mouseButton(e.button, false));
+addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch') {
+    if (e.pointerId !== aim.finger) return;
+    const w = toWorld(e);
+    aimAt(w.x + aim.dx, w.y + aim.dy);
+  } else if (opts.mouse && flying()) {
+    const w = toWorld(e);
+    aimAt(w.x, w.y);
+  }
+});
+const liftFinger = e => {
+  if (e.pointerId !== aim.finger) return;
+  aim.finger = null; aim.x = null;
+  hold('f', 'touch', false);
+};
+addEventListener('pointerup', liftFinger);
+addEventListener('pointercancel', liftFinger);
+field.addEventListener('contextmenu', e => { if (opts.mouse || aim.finger != null) e.preventDefault(); });
+
+// on-screen buttons, shown once a finger has touched the screen
+addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch') $('#app').classList.add('touch');
+});
+$$('#touchpad [data-touch]').forEach(b => {
+  const press = on => {
+    const a = b.dataset.touch;
+    if (a === 'dash') hold('dash', 'touch', on);
+    else if (a === 'suit') { if (on) suitDown(); else suitUp(); }
+    else if (on) abilityDown('touch'); else abilityUp('touch');
+    b.classList.toggle('on', on);
+  };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); if (flying()) press(true); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => press(false));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+
+// --- gamepad ---------------------------------------------------------------
+const PAD = { fire: [0, 7], dash: [1, 4], ability: [2, 5], suit: 3, start: 9, dpad: [12, 13, 14, 15] };
+const PAD_DEAD = 0.18;
+
+function pollPad() {
+  const gp = [...(globalThis.navigator?.getGamepads?.() || [])].find(Boolean);
+  if (!gp) {
+    if (pad.used) { pad.used = false; pad.was = []; releaseAll(); padMark(null); }
+    return;
+  }
+  const down = gp.buttons.map(b => b.pressed || b.value > 0.5);
+  const hit = i => down[i] && !pad.was[i];
+  const any = list => list.some(i => down[i]);
+  let x = gp.axes[0] || 0, y = gp.axes[1] || 0;
+  const n = Math.hypot(x, y);
+  if (n < PAD_DEAD) x = y = 0;
+  else { const k = Math.min(1, (n - PAD_DEAD) / (1 - PAD_DEAD)) / n; x *= k; y *= k; }
+  const [u, d, l, r] = PAD.dpad;
+  if (down.some(Boolean) || x || y) pad.used = true;
+
+  if (hit(PAD.start) && state.room) toggleMenu();
+  else if (flying()) {
+    padMark(null);
+    pad.sx = down[l] || down[r] ? (down[r] ? 1 : 0) - (down[l] ? 1 : 0) : Math.round(x * 100) / 100;
+    pad.sy = down[u] || down[d] ? (down[d] ? 1 : 0) - (down[u] ? 1 : 0) : Math.round(y * 100) / 100;
+    hold('f', 'pad', any(PAD.fire));
+    hold('dash', 'pad', any(PAD.dash));
+    if (any(PAD.ability)) abilityDown('pad'); else abilityUp('pad');
+    if (hit(PAD.suit) && flyingMecha()) suitDown();
+    if (!down[PAD.suit] && pad.was[PAD.suit]) suitUp();
+  } else if (pad.used) {
+    pad.sx = pad.sy = 0;
+    padMenus({
+      x: (hit(r) ? 1 : 0) - (hit(l) ? 1 : 0) || padFlick('x', x),
+      y: (hit(d) ? 1 : 0) - (hit(u) ? 1 : 0) || padFlick('y', y),
+      go: hit(0), back: hit(1),
+    });
+  }
+  pad.was = down;
+}
+
+/** One push of the stick is one step through a menu, however long it is held. */
+function padFlick(axis, v) {
+  const key = `flick${axis}`, dir = Math.abs(v) > 0.6 ? Math.sign(v) : Math.abs(v) < 0.3 ? 0 : pad[key];
+  const step = dir !== pad[key] ? dir : 0;
+  pad[key] = dir;
+  return step || 0;
+}
+
+let padEl = null;
+function padMark(el) {
+  if (padEl === el) return;
+  padEl?.classList.remove('padfocus');
+  padEl = el;
+  el?.classList.add('padfocus');
+}
+
+/**
+ * Walk whatever is on screen with a stick. The spot is remembered as a place
+ * rather than an element, because these screens redraw themselves constantly.
+ */
+function padMenus({ x, y, go, back }) {
+  if (back && menuOpen) { closeMenu(); return; }
+  const layer = menuOpen ? $('#menu') : $$('.screen').find(s => s.classList.contains('active'));
+  if (!layer) return;
+  const spots = [...layer.querySelectorAll('button, .card, .ucard, input[type=checkbox]')]
+    .filter(e => !e.disabled).map(e => ({ e, b: e.getBoundingClientRect() }))
+    .filter(s => s.b.width > 0)
+    .map(s => ({ e: s.e, x: s.b.left + s.b.width / 2, y: s.b.top + s.b.height / 2 }));
+  if (!spots.length) return;
+  const near = (from, list, cost) => list.reduce((a, s) => (cost(s) < cost(a) ? s : a), list[0]);
+  if (pad.layer !== layer.id) { pad.layer = layer.id; pad.spot = null; pad.since = performance.now(); }
+  let cur = pad.spot
+    ? near(pad.spot, spots, s => Math.hypot(s.x - pad.spot.x, s.y - pad.spot.y))
+    // the shop opens on its shelves, not on the button that leaves it
+    : spots.find(s => s.e.classList.contains(layer.id === 'screen-starbase' ? 'ucard' : 'primary')) || spots[0];
+  if (x || y) {
+    // sideways stays in the row; up and down may drift to the nearest column
+    const ahead = spots.filter(s => s !== cur && (s.x - cur.x) * x + (s.y - cur.y) * y > 4 &&
+      (!x || Math.abs(s.y - cur.y) < Math.max(24, Math.abs(s.x - cur.x) * 0.2)));
+    if (ahead.length) {
+      cur = near(cur, ahead, s => x
+        ? Math.abs(s.x - cur.x) + 3 * Math.abs(s.y - cur.y)
+        : Math.abs(s.y - cur.y) + 0.6 * Math.abs(s.x - cur.x));
+      cur.e.scrollIntoView?.({ block: 'nearest' });
+      const b = cur.e.getBoundingClientRect();
+      cur = { e: cur.e, x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    }
+  }
+  pad.spot = { x: cur.x, y: cur.y };
+  padMark(cur.e);
+  // a thumb still firing as the screen arrives must not choose anything
+  if (go && performance.now() - pad.since > 600) cur.e.click();
+}
+
+// --- the in-flight menu ----------------------------------------------------
+let menuOpen = false;
+let leaveArmed = null;
+const runLive = () => !!state.room && !['lobby', 'gameover', 'victory'].includes(state.phase);
+
+function openMenu() {
+  if (menuOpen || !runLive()) return;
+  releaseAll();
+  menuOpen = true;
+  $('#menu').classList.add('on');
+  send({ t: 'pause', v: 1 });           // the server only agrees for a lone pilot
+  syncMenu();
+}
+function closeMenu() {
+  if (!menuOpen) return;
+  menuOpen = false;
+  disarmLeave();
+  $('#menu').classList.remove('on');
+  document.activeElement?.blur?.();
+  if (state.room) send({ t: 'pause', v: 0 });
+}
+function toggleMenu() { if (menuOpen) closeMenu(); else openMenu(); }
+function syncMenu() {
+  setText('#menuTitle', state.paused ? 'PAUSED' : 'MENU');
+  setText('#menuNote', state.paused
+    ? 'Everything is stopped until you come back.'
+    : 'Your crew is still flying, so the run keeps going behind this.');
+}
+function disarmLeave() {
+  clearTimeout(leaveArmed); leaveArmed = null;
+  $('#btnQuit').classList.remove('armed');
+  setText('#btnQuit', 'LEAVE RUN');
+}
+$('#btnMenu').onclick = () => { $('#btnMenu').blur?.(); toggleMenu(); };
+$('#btnResume').onclick = closeMenu;
+$('#btnQuit').onclick = () => {
+  if (leaveArmed) { disarmLeave(); leaveCrew(); return; }
+  $('#btnQuit').classList.add('armed');
+  setText('#btnQuit', 'CLICK AGAIN TO LEAVE');
+  leaveArmed = setTimeout(disarmLeave, 4000);
+};
+
 addEventListener('keydown', e => {
-  if (typing()) return;
+  if (e.code === 'Escape' && !e.repeat) { toggleMenu(); return; }
+  if (menuOpen || typing()) return;
   if (e.code === 'KeyM') setOpt('bar', !opts.bar);
   if (e.code === 'KeyF') setOpt('fps', !opts.fps);
-  if (e.code === 'KeyE' && (suitHeld || state.latest?.ps.find(p => p.i === state.id)?.s === 'mecha')) {
-    if (!suitHeld && !e.repeat && state.room) {
-      suitHeld = true;
-      send({ t: 'suit', held: 1 });
-    }
+  if (e.code === 'KeyE' && (suitHeld || flyingMecha())) {
+    if (!e.repeat) suitDown();
     e.preventDefault();
     return;
   }
   // Q is both a tap and a hold. Sending both edges lets the server distinguish
   // the Reliquary's 2.5-second channel without trusting a client-side timer.
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
-    const first = abilityKeys.size === 0;
-    abilityKeys.add(e.code); keys.add('ab');
-    if (first && state.room) send({ t: 'ability', held: 1 });
+    abilityDown(e.code);
     e.preventDefault();
-  } else if (MAP[e.code]) { keys.add(MAP[e.code]); e.preventDefault(); }
+  } else if (MAP[e.code]) {
+    keys.add(MAP[e.code]);
+    // flying by hand drops the cursor until the mouse moves again
+    if ('lrud'.includes(MAP[e.code]) && aim.finger == null) aim.x = null;
+    e.preventDefault();
+  }
   if ($('#screen-draft').classList.contains('active')) {
     const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
     const myTurn = !state.coopetition || state.draftTurn === state.id;
@@ -371,38 +719,23 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => {
   if (e.code === 'KeyE' && suitHeld) {
-    suitHeld = false;
-    if (state.room) send({ t: 'suit', held: 0 });
+    suitUp();
     e.preventDefault();
     return;
   }
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
-    abilityKeys.delete(e.code);
-    if (abilityKeys.size === 0) {
-      keys.delete('ab');
-      if (state.room) send({ t: 'ability', held: 0 });
-    }
+    abilityUp(e.code);
     e.preventDefault();
   } else if (MAP[e.code]) { keys.delete(MAP[e.code]); e.preventDefault(); }
 });
-addEventListener('blur', () => {
-  if (suitHeld && state.room) send({ t: 'suit', held: 0, cancel: true });
-  suitHeld = false;
-  if (abilityKeys.size && state.room) send({ t: 'ability', held: 0 });
-  abilityKeys.clear(); keys.clear();
-});
+addEventListener('blur', releaseAll);
 
 let lastInput = '';
 setInterval(() => {
+  pollPad();
   if (!state.room) return;
-  const inp = {
-    t: 'input',
-    l: keys.has('l') ? 1 : 0, r: keys.has('r') ? 1 : 0,
-    u: keys.has('u') ? 1 : 0, d: keys.has('d') ? 1 : 0,
-    f: keys.has('f') ? 1 : 0, dash: keys.has('dash') ? 1 : 0,
-    ab: keys.has('ab') ? 1 : 0,
-  };
-  const sig = `${inp.l}${inp.r}${inp.u}${inp.d}${inp.f}${inp.dash}${inp.ab}`;
+  const inp = { t: 'input', ...currentInput() };
+  const sig = JSON.stringify(inp);
   if (sig !== lastInput || inp.f) { lastInput = sig; send(inp); }
   // 60Hz rather than 30: the packet only goes out when something changed, so
   // this costs almost nothing, and it halves the worst case between pressing a
@@ -503,19 +836,22 @@ function interpolated() {
 // Client-side prediction for the local ship so steering feels instant.
 function predictLocal(s, dt) {
   const me = s?.ps.find(p => p.i === state.id);
-  if (!me || !me.a) { state.predict = null; return; }
+  if (!me || !me.a) { state.predict = null; state.steer = null; return; }
   const P = state.predict ||= { x: me.x, y: me.y, vx: 0, vy: 0, ji: me.ji };
   if (me.s === 'lastlight' && P.ji !== me.ji) {
     P.x = me.x; P.y = me.y; P.vx = 0; P.vy = 0; P.ji = me.ji;
   }
 
-  const ax = (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0);
-  const ay = (keys.has('d') ? 1 : 0) - (keys.has('u') ? 1 : 0);
-  const len = Math.hypot(ax, ay) || 1;
   const spd = (me.sp || 300) * (me.cs ? HUD_MECHANICS.choirChannelSlow : 1) *
     (me.d && me.s !== 'lastlight' ? 3.1 * (me.ddm || 1) : 1);
-  P.vx += ((ax / len) * spd - P.vx) * Math.min(1, 14 * dt);
-  P.vy += ((ay / len) * spd - P.vy) * Math.min(1, 14 * dt);
+  const inp = currentInput();
+  let [ax, ay] = steerVector(inp, P.x, P.y, spd);
+  state.steer = [ax, ay];
+  // the server holds a cursor pilot's heading for the length of a dash
+  if (!me.d) P.dash = null;
+  else if (inp.tx != null) [ax, ay] = P.dash ||= dashHeading(ax, ay, P.vx, P.vy);
+  P.vx += (ax * spd - P.vx) * Math.min(1, 14 * dt);
+  P.vy += (ay * spd - P.vy) * Math.min(1, 14 * dt);
   P.x += P.vx * dt;
   P.y += P.vy * dt;
 
@@ -652,9 +988,13 @@ function frame(now) {
         ` · gap ${Math.round(n.gaps.at(-1) || 0)}ms (worst ${Math.round(n.worst)})`;
     }
   }
-  const s = interpolated();
-  if (s) predictLocal(s, dt);
-  renderer.draw(s, state.id, dt);
+  // Paused, the last frame is held: with no snapshots coming, anything drawn
+  // from its velocity would sail on without the server.
+  const still = state.frozen && (state.paused || !state.buffer.length);
+  const s = still ? state.frozen : interpolated();
+  if (s && !still) predictLocal(s, dt);
+  state.frozen = s;
+  renderer.draw(s, state.id, still ? 0 : dt);
   updateHud(s);
   if (state.phase === 'draft') $('#draftTimer').textContent = state.draftTimer > 0 ? `${state.draftTimer.toFixed(0)}s` : '';
   if (state.phase === 'starbase') {
@@ -970,6 +1310,8 @@ function updateHudVisibility() {
   const app = document.getElementById('app');
   const was = app.classList.contains('in-flight');
   app.classList.toggle('in-flight', inFlight);
+  app.classList.toggle('run-live', runLive());
+  app.classList.toggle('mecha', flyingMecha());
   renderer.hudOnCanvas = !inFlight || !panelsVisible();
   if (was !== inFlight) fitLayout();
 }
@@ -1189,8 +1531,7 @@ function drawFlightStick(me) {
   const W = cv.width, H = cv.height;
   ctx.clearRect(0, 0, W, H);
 
-  const ax = (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0);
-  const ay = (keys.has('d') ? 1 : 0) - (keys.has('u') ? 1 : 0);
+  const [ax, ay] = state.steer || [0, 0];
   const st = (state.stick ||= { x: 0, y: 0 });
   st.x += (ax - st.x) * 0.25;
   st.y += (ay - st.y) * 0.25;
@@ -1222,9 +1563,9 @@ function drawFlightStick(me) {
   ctx.moveTo(-7, 4); ctx.lineTo(-6, -12); ctx.lineTo(6, -12); ctx.lineTo(7, 4);
   ctx.closePath(); ctx.fill(); ctx.stroke();
   // trigger light
-  ctx.fillStyle = keys.has('f') ? '#ff4d4d' : 'rgba(255,77,77,.18)';
+  ctx.fillStyle = holding('f') ? '#ff4d4d' : 'rgba(255,77,77,.18)';
   ctx.shadowColor = '#ff4d4d';
-  ctx.shadowBlur = keys.has('f') ? 14 : 0;
+  ctx.shadowBlur = holding('f') ? 14 : 0;
   ctx.beginPath(); ctx.arc(0, -6, 3, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
   ctx.shadowBlur = 0;
@@ -1442,7 +1783,7 @@ function drawSectorChart(level) {
         ctx.beginPath();
         ctx.moveTo(x + 7, y); ctx.lineTo(x + 10, ly); ctx.stroke();
       }
-      ctx.fillText(String(boss).toUpperCase(), x + 12, ly);
+      ctx.fillText(boss === 'preator' ? 'PRAETOR' : String(boss).toUpperCase(), x + 12, ly);
     } else {
       ctx.fillStyle = here ? '#3df5ff' : done ? 'rgba(61,245,255,.45)' : 'rgba(125,144,168,.35)';
       ctx.beginPath(); ctx.arc(x, y, here ? 4 : 2.5, 0, Math.PI * 2); ctx.fill();
@@ -1989,16 +2330,22 @@ addEventListener('keydown', unlockAudio);
 const opts = {
   bar: load('opt.bar', '0') === '1',      // audio bar pinned visible in flight
   fps: load('opt.fps', '0') === '1',      // performance readout pinned visible
+  mouse: load('opt.mouse', '0') === '1',  // fly toward the cursor
+  // less shaking and flashing; follows the system setting until it is changed
+  calm: load('opt.calm', matchMedia('(prefers-reduced-motion: reduce)').matches ? '1' : '0') === '1',
 };
+
+const optBoxes = $$('input[data-opt]');
 
 function setOpt(k, v) {
   opts[k] = !!v;
+  if (k === 'mouse') aim.x = null;
   store(`opt.${k}`, v ? '1' : '0');
   syncSettings();
 }
 
-const musicSliders = ['#musicVol', '#setMusic'];
-const sfxSliders = ['#sfxVol', '#setSfx'];
+const musicSliders = ['#musicVol', '#setMusic', '#menuMusic'];
+const sfxSliders = ['#sfxVol', '#setSfx', '#menuSfx'];
 
 /** Push the live state out to every control that shows it. */
 function syncSettings() {
@@ -2019,9 +2366,10 @@ function syncSettings() {
 
   $('#audiobar')?.classList.toggle('on', opts.bar);
   $('#netstat')?.classList.toggle('on', opts.fps);
-  const ob = $('#optBar'), of = $('#optFps');
-  if (ob) ob.checked = opts.bar;
-  if (of) of.checked = opts.fps;
+  $('#app').classList.toggle('mousefly', opts.mouse);
+  $('#app').classList.toggle('calm', opts.calm);
+  renderer.calm = opts.calm;
+  for (const el of optBoxes) el.checked = opts[el.dataset.opt];
   renderQualityPick();
 }
 
@@ -2049,8 +2397,7 @@ function toggleMute() {
 }
 $('#btnMute').onclick = toggleMute;
 $('#setMute')?.addEventListener('click', toggleMute);
-$('#optBar')?.addEventListener('change', e => setOpt('bar', e.target.checked));
-$('#optFps')?.addEventListener('change', e => setOpt('fps', e.target.checked));
+for (const el of optBoxes) el.addEventListener('change', () => setOpt(el.dataset.opt, el.checked));
 
 // one pass at boot so the saved choices are actually in force
 syncSettings();
@@ -2085,12 +2432,14 @@ $('#btnCopy').onclick = async () => {
   try { await navigator.clipboard.writeText(state.room); toast('Code copied.'); }
   catch { toast(`Code: ${state.room}`); }
 };
-$('#btnLeave').onclick = () => {
+function leaveCrew() {
   send({ t: 'leave' });
-  state.room = null; lastPhase = null; lastLevel = 0;
+  setCrewCode('');
+  $('#codeInput').value = '';
+  clearCrew();
   audio.menu();
-  showScreen('screen-title');
-};
+}
+$('#btnLeave').onclick = leaveCrew;
 // Wiping progress is destructive and unrecoverable, so it takes two clicks.
 let wipeArmed = null;
 $('#btnWipe').onclick = () => {

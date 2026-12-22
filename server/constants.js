@@ -69,7 +69,7 @@ export const ENEMY_KIND = {
   WARDER: 7,      // support — projects a damage-soaking field over nearby allies
   CANTOR: 8,      // support — buffs the fire rate and aggression of nearby allies
   BASTION: 9,     // heavy long-range artillery, late sectors only
-  PRAETORIAN: 10, // the Preator's elite guard
+  PRAETORIAN: 10, // the Praetor's elite guard
   SPLITTER: 11,   // early rank-and-file hull that breaks into two weak minions
   MINE_LAYER: 12, // late back-row ranged hull that seeds drifting mines
   MAULER: 13,    // armored melee diver
@@ -161,7 +161,7 @@ export function bossForSector(n) {
 
 export const BOSS_NAMES = {
   [BOSS.WARDEN]: 'THE WARDEN',
-  [BOSS.PREATOR]: 'THE PREATOR',
+  [BOSS.PREATOR]: 'THE PRAETOR',
   [BOSS.VIZIER]: 'THE VIZIER',
   [BOSS.EMPEROR]: 'THE EMPEROR',
 };
