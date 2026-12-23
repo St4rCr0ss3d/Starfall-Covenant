@@ -949,16 +949,30 @@ ok('no unhandled server exceptions', !/Error|Unhandled/i.test(serverErr), server
   one.send({ t: 'debug', op: 'clear' });
   await until(() => one.sabotage && two.sabotage);
   // Each teammate's pick refreshes the draft for both clients.
-  ok('both rivals see the decision after their reward', one.drafts >= 1 && two.drafts >= 1 &&
+  const hand = one.sabotage?.choices || [];
+  ok('both teammates see the same three attacks after their reward', one.drafts >= 1 && two.drafts >= 1 &&
     one.refits?.length === 1 && two.refits?.length === 1 &&
-    one.sabotage?.sector === 5 && two.sabotage?.choices.some(c => c.id === 'megaphone') && !solo.sabotage);
-  two.send({ t: 'sabotage', sector: 5, id: 'tax' });
-  two.send({ t: 'sabotage', sector: 5, id: 'empathy' });
-  await until(() => solo.refits?.some(r => r.id === 'tax') && one.snap?.lv === 2);
-  ok('a shared selection applies just one rival curse and resumes play',
-    solo.refits?.filter(r => r.rarity === 'curse').length === 1 && solo.refits.some(r => r.id === 'tax') &&
-    !two.refits?.some(r => r.rarity === 'curse') && one.snap?.lv === 2);
-  group.forEach(b => b.ws.close());
+    one.sabotage?.sector === 5 && hand.length === 3 && new Set(hand.map(c => c.id)).size === 3 &&
+    JSON.stringify(hand) === JSON.stringify(two.sabotage?.choices) && !solo.sabotage);
+  const resumed = new Bot(two.name, two.cookie);
+  await resumed.ready;
+  resumed.send({ t: 'join', code: one.code, resume: true });
+  await until(() => resumed.sabotage);
+  ok('rejoining the draft preserves the cards and remaining countdown',
+    JSON.stringify(resumed.sabotage?.choices) === JSON.stringify(hand) &&
+    resumed.sabotage?.timer > 0 && resumed.sabotage.timer < two.sabotage.timer);
+  const chosen = hand.find(c => c.id === 'curse') || hand[0];
+  // Neither a specific curse nor a second crew submission can replace the pick.
+  resumed.send({ t: 'sabotage', sector: 5, id: 'tax' });
+  resumed.send({ t: 'sabotage', sector: 5, id: chosen?.id });
+  resumed.send({ t: 'sabotage', sector: 5, id: hand.find(c => c !== chosen)?.id });
+  await until(() => one.snap?.lv === 2 && (solo.refits?.length || solo.snap?.rc?.effects.length));
+  const effects = solo.snap?.rc?.effects || [], curses = solo.refits?.filter(r => r.rarity === 'curse') || [];
+  ok('a shared selection applies only the chosen attack and resumes play',
+    effects.length + curses.length === 1 &&
+    (chosen?.id === 'curse' ? curses.length === 1 : effects[0] === chosen?.name) &&
+    !resumed.refits?.some(r => r.rarity === 'curse') && one.snap?.lv === 2);
+  [...group, resumed].forEach(b => b.ws.close());
 }
 
 // fields and dropping the held-ability key on the floor. Anything a key can do

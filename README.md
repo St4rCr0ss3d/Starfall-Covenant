@@ -62,7 +62,8 @@ stick and `A` work the menus, drafts and shop.
 
 **Touch.** Put a thumb anywhere on the field and a joystick appears under it. A short push is
 full speed, and the ship fires for as long as you hold it; rest in the middle to fire while
-standing still. Buttons cover dash, ability and suits.
+standing still. Dash and Ability sit at the bottom right. Mecha-Man’s Suit button sits
+above Dash. Tap it to deploy or hold it to recall suits.
 
 No way of flying is faster than another: the server turns them all into the same heading and
 moves the ship at its own speed.
@@ -878,12 +879,12 @@ Use **RUN IT BACK** to keep the lineup or **BACK TO CREW** to change crew prefer
 The first time a crew docks at each Starbase, the other crew earns one sabotage pick.
 That crew finishes its next sector and takes its reward first. If that sector ends at a
 Starbase, the choice comes after undocking and any Salvage Rights grants. All crewmates
-see the same options. The first valid selection wins. After 25 seconds the game picks
-at random. Multiple pending choices appear in order. Retries preserve sabotage and
+see the same three red attack cards. Click, tap or press **1–3** to pick. The first
+valid selection wins. After 25 seconds the game picks one of the three cards at
+random. Multiple pending choices appear in order. Retries preserve sabotage and
 never grant extra choices for a repeat visit.
 
-Choose a crew penalty or a pilot curse. Each attack adds the listed number of
-enemies or mines every sector, including boss fights.
+These attacks add enemies or mines every sector, including boss fights.
 
 | Sectors | Grunts | Sorcerers | Mines | Praetorians (Royal Guard) |
 | --- | ---: | ---: | ---: | ---: |
@@ -899,9 +900,10 @@ quiet eligible sectors a 15% Supernova or Blackout chance, replace Splitter offs
 with Grunts, or reduce retry lives from three to two. The retry penalty and Splitter
 change apply once per crew.
 
-For a curse, the attacking crew picks the effect and the game chooses a random eligible
-rival pilot. Curses appear in red in the pilot's refits, last for the run and cannot
-repeat on the same pilot.
+**Curse the Crew** has a 60% chance to appear in each eligible draft, the highest of
+any card. It gives every rival pilot one random curse immediately. Each pilot rolls
+independently from the curses they can receive. Curses appear in red in the pilot's
+refits, last for the run and cannot repeat on the same pilot.
 
 | Curse | Effect |
 | --- | --- |

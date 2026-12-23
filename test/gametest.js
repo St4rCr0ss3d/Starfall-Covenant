@@ -6,7 +6,7 @@
 // ---------------------------------------------------------------------------
 import { Game, ARCHETYPES, EF } from '../server/game.js';
 import { CURSES, hitFrames, reviveFrames } from '../server/curses.js';
-import { linkRace, raceTeams, raceDock, sabotage, sabotageChoices } from '../server/race.js';
+import { linkRace, raceTeams, raceDock, sabotage, sabotageChoices, SABOTAGE, promptSabotage } from '../server/race.js';
 
 /** Enemy booleans travel packed in `q` — unpack one the way the client does. */
 const wire = e => ({
@@ -7929,15 +7929,21 @@ function rollOffersHas(player, risky) {
   ok('docking during a reward waits for another clear', a.phase === PHASE.LEVEL_INTRO);
   a.race.clears++;
   a.beginDraft();
-  ok('cannot sabotage before picking', !sabotage(a, 5, 'tax'));
+  ok('cannot sabotage before picking', !sabotage(a, 5, 'curse'));
+  a.rng = () => 0;
   a.step(31);
   ok('reward precedes the crew decision', a.phase === PHASE.SABOTAGE && a.players.get(1).picked);
+  const hand = sabotageChoices(a);
+  const hidden = SABOTAGE.find(o => !hand.includes(o));
   ok('invalid or stale submissions do not consume the prompt',
-    !sabotage(a, 10, 'tax') && !sabotage(a, 5, 'invalid') && a.race.queue.length === 1);
+    !sabotage(a, 10, 'curse') && !sabotage(a, 5, 'tax') && !sabotage(a, 5, hidden.id) &&
+    a.race.queue.length === 1 && sabotageChoices(a) === hand);
   b.applyCurse(b.players.get(1), 'tax');
-  ok('a curse picks an eligible rival and consumes the prompt once',
-    sabotage(a, 5, 'tax') && b.players.get(2).upgradeCounts.tax &&
-    !sabotage(a, 5, 'empathy') && !sabotageChoices(a).some(c => c.id === 'tax'));
+  const rolls = [0, .99];
+  a.rng = () => rolls.shift() ?? .8;
+  ok('one card independently curses every rival and consumes the prompt once',
+    sabotage(a, 5, 'curse') && b.players.get(1).upgradeCounts.megaphone && b.players.get(2).upgradeCounts.fright &&
+    !sabotage(a, 5, hand[1].id) && !a.race.queue.length);
   for (const level of [10, 15]) { b.level = level; raceDock(b); }
   a.race.clears++;
   a.nextSector();
@@ -7946,7 +7952,41 @@ function rollOffersHas(player, risky) {
   a.step(26);
   ok('a timeout resolves the last decision', a.phase === PHASE.LEVEL_INTRO && !a.race.queue.length);
   b.recoverRace(5);
-  ok('retry penalty and pilot curses survive a wipe', b.lives === 2 && b.players.get(2).upgradeCounts.tax);
+  ok('retry penalty and pilot curses survive a wipe', b.lives === 2 && b.players.get(2).upgradeCounts.fright);
+}
+{
+  const a = jumpTo(makeGame(2), 1), b = jumpTo(makeGame(3), 5);
+  const dropped = new Map();
+  linkRace(a, b, dropped);
+  raceDock(b);
+  a.race.clears++;
+  a.rng = mulberry32Like(73);
+  const counts = new Map();
+  let valid = true;
+  for (let i = 0; i < 2000; i++) {
+    delete a.race.queue[0].choices;
+    promptSabotage(a);
+    const cards = sabotageChoices(a);
+    valid &&= cards.length === 3 && new Set(cards.map(o => o.id)).size === 3;
+    for (const card of cards) counts.set(card.id, (counts.get(card.id) || 0) + 1);
+  }
+  ok('the single curse card is the most frequent of all three-card draft options',
+    valid && counts.size === SABOTAGE.length + 1 && Math.abs(counts.get('curse') / 2000 - .6) < .04 &&
+    SABOTAGE.every(o => counts.get(o.id) < counts.get('curse')));
+  b.effects = { retry: 1, splitters: 1, sorcerer: 2 };
+  const held = b.players.get(3);
+  dropped.set('held', { team: 1, p: held });
+  b.removePlayer(3);
+  b.applyCurse(held, 'megaphone');
+  delete a.race.queue[0].choices;
+  a.rng = () => 0;
+  promptSabotage(a);
+  const timeoutHand = sabotageChoices(a);
+  a.step(26);
+  ok('a timeout selects from the dealt cards, including the crew curse',
+    timeoutHand[0].id === 'curse' && a.race.queue.length === 0 &&
+    [...b.players.values()].every(p => p.upgradeCounts.megaphone) && held.upgradeCounts.sabotaged &&
+    [...a.players.values()].every(p => !p.upgradeCounts.megaphone));
 }
 {
   const g = jumpTo(makeGame(1), 4, { buff: false }), p = g.players.get(1);

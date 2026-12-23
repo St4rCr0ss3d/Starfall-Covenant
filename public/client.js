@@ -743,8 +743,10 @@ addEventListener('keydown', e => {
     if ('lrud'.includes(MAP[e.code])) aim.x = null;
     e.preventDefault();
   }
-  if ($('#screen-draft').classList.contains('active')) {
-    const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
+  const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
+  if (n != null && !e.repeat && $('#screen-sabotage').classList.contains('active')) {
+    $('#sabotageChoices').querySelectorAll('[data-attack]')[n]?.click();
+  } else if ($('#screen-draft').classList.contains('active')) {
     const myTurn = !state.coopetition || state.draftTurn === state.id;
     if (n != null && state.offers[n] && !state.picked && myTurn) pick(state.offers[n].id);
   }
@@ -1319,28 +1321,19 @@ function renderSalvage(cards, only) {
   });
 }
 
-function renderSabotage({ sector, choices }) {
-  $('#sabotageTitle').textContent = `RIVALS DOCKED · SECTOR ${sector}`;
-  $('#sabotageTimer').textContent = '25s';
-  const crew = $('#attackCrew'), pilot = $('#attackPilot');
-  pilot.disabled = !choices.some(o => o.rarity === 'curse');
-  const switchTab = curses => {
-    crew.classList.toggle('selected', !curses);
-    pilot.classList.toggle('selected', curses);
-    $('#sabotageHint').textContent = curses
-      ? 'Choose a permanent curse. One random eligible rival receives it immediately.'
-      : 'Sector changes start with the next rival sector and last through retries.';
-    const panel = $('#sabotageChoices');
-    panel.innerHTML = choices.filter(o => (o.rarity === 'curse') === curses).map(o =>
-      `<button class="${curses ? 'curse' : ''}" data-attack="${o.id}"><b>${o.name}</b><small>${o.desc}</small></button>`
-    ).join('');
-    panel.querySelectorAll('[data-attack]').forEach(btn => {
-      btn.onclick = () => send({ t: 'sabotage', sector, id: btn.dataset.attack });
-    });
-  };
-  crew.onclick = () => switchTab(false);
-  pilot.onclick = () => switchTab(true);
-  switchTab(false);
+function renderSabotage({ sector, choices, timer = 25 }) {
+  setText('#sabotageTimer', Math.ceil(timer) + 's');
+  $('#sabotageHint').textContent = `RIVALS DOCKED · SECTOR ${sector}`;
+  const panel = $('#sabotageChoices');
+  panel.innerHTML = choices.map((o, i) => `
+    <button type="button" class="ucard" data-attack="${o.id}">
+      <span class="key">${i + 1}</span>
+      <span class="rar">${o.id === 'curse' ? 'CURSE' : 'SABOTAGE'}</span>
+      <b>${o.name}</b><span class="attackdesc">${o.desc}</span>
+    </button>`).join('');
+  panel.querySelectorAll('[data-attack]').forEach(btn => {
+    btn.onclick = () => send({ t: 'sabotage', sector, id: btn.dataset.attack });
+  });
 }
 
 function renderDraft() {

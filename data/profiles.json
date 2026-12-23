@@ -3036,6 +3036,110 @@
         "warden",
         "preator"
       ]
+    },
+    "aad0f1c3-4fcc-4b17-8e0d-3d108398b566": {
+      "name": "Lou",
+      "medals": 0,
+      "unlocked": [
+        "m_dmg",
+        "m_bonus"
+      ],
+      "equipped": [
+        "m_dmg",
+        "m_bonus"
+      ],
+      "ships": [
+        "scout",
+        "bulwark",
+        "lastlight",
+        "lancer"
+      ],
+      "best": 26,
+      "runs": 2,
+      "achievements": [
+        "warden",
+        "preator",
+        "vizier",
+        "generous",
+        "emperor",
+        "lastlight_unlocked",
+        "throne_race",
+        "together"
+      ]
+    },
+    "490a49d8-cd92-4281-a043-5d1ba3e5f8dd": {
+      "name": "Trashy Turner",
+      "medals": 2,
+      "unlocked": [],
+      "equipped": [],
+      "ships": [
+        "scout",
+        "bulwark",
+        "reliquary"
+      ],
+      "best": 12,
+      "runs": 1,
+      "achievements": [
+        "warden",
+        "reliquary_unlocked"
+      ]
+    },
+    "51a8fca5-759e-4272-b2f5-2ab635976806": {
+      "name": "Iron man",
+      "medals": 2,
+      "unlocked": [],
+      "equipped": [],
+      "ships": [
+        "scout",
+        "bulwark",
+        "mecha",
+        "reliquary"
+      ],
+      "best": 12,
+      "runs": 1,
+      "achievements": [
+        "warden",
+        "mecha_unlocked",
+        "reliquary_unlocked"
+      ]
+    },
+    "2e47a37f-6e11-483a-b38a-c420578bc3b4": {
+      "name": "Colin",
+      "medals": 7,
+      "unlocked": [],
+      "equipped": [],
+      "ships": [
+        "scout",
+        "bulwark",
+        "lastlight"
+      ],
+      "best": 26,
+      "runs": 1,
+      "achievements": [
+        "warden",
+        "preator",
+        "vizier",
+        "generous",
+        "emperor",
+        "lastlight_unlocked",
+        "throne_race",
+        "together"
+      ]
+    },
+    "df16e7f7-ae39-4f6c-9956-88a16d3ea93b": {
+      "name": "Pilot",
+      "medals": 0,
+      "unlocked": [],
+      "equipped": [],
+      "ships": [
+        "scout",
+        "bulwark"
+      ],
+      "best": 0,
+      "runs": 0,
+      "achievements": [
+        "warden"
+      ]
     }
   }
 }

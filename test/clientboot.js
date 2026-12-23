@@ -109,6 +109,9 @@ globalThis.document = {
     if (sel === '#crewPreference [data-team]') return ['auto', '0', '1'].map(team => {
       const btn = el('#team' + team); btn.dataset.team = team; return btn;
     });
+    if (sel === '#touchpad [data-touch]') return ['suit', 'ability', 'dash'].map(action => {
+      const btn = el('#touch' + action); btn.dataset.touch = action; return btn;
+    });
     if (sel === 'input[data-opt]') return ['bar', 'fps', 'mouse', 'calm'].map(k => {
       const e = el('#opt' + k[0].toUpperCase() + k.slice(1)); e.dataset.opt = k; return e;
     });
@@ -431,21 +434,28 @@ for (const [id, w, h] of [['#mapCanvas', 190, 340], ['#radarCanvas', 190, 160],
 }
 
 {
-  const button = makeEl();
-  button.dataset.attack = 'tax';
   const options = el('#sabotageChoices');
-  options.querySelectorAll = () => [button];
-  recv({ t: 'sabotage', sector: 5, choices: [
+  const choices = [
     { id: 'mines', name: 'Minefield', desc: '3 to 12 mines depending on the sector' },
-    { id: 'tax', name: 'Sales Tax', desc: 'Pay 10% more', rarity: 'curse' },
-  ] });
-  ok('sabotage opens on crew-wide effects', el('#screen-sabotage').classList.contains('active') &&
-    options.innerHTML.includes('Minefield') && !options.innerHTML.includes('Sales Tax'));
-  el('#attackPilot').onclick();
-  button.onclick();
-  ok('curse tab submits a curse without specifying the victim',
-    options.innerHTML.includes('Sales Tax') && options.innerHTML.includes('class="curse"') &&
-    sent.some(m => m.t === 'sabotage' && m.sector === 5 && m.id === 'tax' && !m.target));
+    { id: 'curse', name: 'Curse the Crew', desc: 'A random curse for each rival pilot.' },
+    { id: 'retry', name: 'Short reserves', desc: 'One fewer retry life.' },
+  ];
+  const buttons = choices.map(o => {
+    const b = makeEl(); b.dataset.attack = o.id; b.click = () => b.onclick(); return b;
+  });
+  options.querySelectorAll = sel => sel === '[data-attack]' ? buttons : [];
+  recv({ t: 'sabotage', sector: 5, choices, timer: 12.2 });
+  ok('sabotage shows three numbered cards and the remaining timer on reconnect',
+    el('#screen-sabotage').classList.contains('active') && el('#sabotageTimer').textContent === '13s' &&
+    (options.innerHTML.match(/class="ucard"/g) || []).length === 3 &&
+    choices.every((o, i) => options.innerHTML.includes(o.name) && options.innerHTML.includes(`class="key">${i + 1}<`)));
+  fireWindow('keydown', { code: 'Digit2', preventDefault() {} });
+  ok('a number key submits one crew curse without specifying a victim',
+    sent.some(m => m.t === 'sabotage' && m.sector === 5 && m.id === 'curse' && !m.target));
+  recv({ t: 'sabotage', sector: 10, choices });
+  buttons[2].click();
+  ok('clicking a card submits its attack for the new sector',
+    sent.some(m => m.t === 'sabotage' && m.sector === 10 && m.id === 'retry'));
 }
 recv({ t: 'runstart', level: 1 });
 recv(snap());
@@ -717,6 +727,12 @@ ok('all four hulls, an arc barrier, a death mark and a rail fragment render toge
   const edges = sent.slice(start).filter(m => m.t === 'suit' || m.t === 'ability');
   ok('E sends just the suit controls on Mecha-Man',
     edges.length === 2 && edges.every(m => m.t === 'suit') && edges[0].held === 1 && edges[1].held === 0);
+  const beforeTouch = sent.length;
+  el('#touchsuit').dispatch('pointerdown', { preventDefault() {} });
+  el('#touchsuit').dispatch('pointerup', {});
+  const taps = sent.slice(beforeTouch);
+  ok('the mobile Suit button still sends only suit press and release',
+    taps.length === 2 && taps.every(m => m.t === 'suit') && taps[0].held === 1 && taps[1].held === 0);
   recv(snap());
   await new Promise(r => setTimeout(r, 220));
   ok('the suit roster clears on switching ships', !bay.classList.contains('on') && bay.innerHTML === '');

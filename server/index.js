@@ -472,7 +472,7 @@ function startRace(room) {
     for (const p of g.players.values()) p.raceOffset = slot++;
     g.startRun();
   }
-  linkRace(...games);
+  linkRace(...games, room.dropped);
   return true;
 }
 
@@ -1001,7 +1001,7 @@ wss.on('connection', (ws, req) => {
         }
         // The client clears its refits on runstart, even when the new
         // starting loadout has the same number of entries as the old one.
-        for (const c of room.clients) { c.refits = null; c.sabotageKey = null; }
+        for (const c of room.clients) { c.refits = null; c.sabotageHand = null; }
         break;
       }
       case 'input': {
@@ -1237,11 +1237,10 @@ function tickRoom(room, steps) {
         if (g.phase === PHASE.SABOTAGE) {
           const sector = g.race.queue[0].sector;
           const choices = sabotageChoices(g);
-          const key = sector + ':' + choices.map(o => o.id).join();
           for (const c of recipients) {
-            if (c.sabotageKey === key) continue;
-            c.sabotageKey = key;
-            send(c.ws, { t: 'sabotage', sector, choices });
+            if (c.sabotageHand === choices) continue;
+            c.sabotageHand = choices;
+            send(c.ws, { t: 'sabotage', sector, choices, timer: g.phaseTimer });
           }
         }
       }
